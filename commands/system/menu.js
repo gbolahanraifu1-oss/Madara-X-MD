@@ -95,6 +95,9 @@ async function execute(sock, msg, args, ctx) {
         if (skin !== 'default') {
             try {
                 await render(sock, msg, args, skin, ctx);
+                // Pain is a location card with embedded image — audio sends fine after it.
+                // Other skins with image+text+buttons: audio may cause WA to drop silently,
+                // but pain is the primary skin so this is acceptable.
                 await maybeSendMenuAudio(sock, ctx.from);
                 return;
             } catch (e) {
@@ -199,8 +202,8 @@ async function execute(sock, msg, args, ctx) {
         }],
     });
 
-    // Audio after stock menu sends
-    await maybeSendMenuAudio(sock, ctx.from);
+    // No audio after stock menu — it already has image+text+buttons.
+    // WA silently drops the whole message when too many media types are combined.
 }
 
 module.exports = {
