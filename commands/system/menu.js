@@ -1,4 +1,7 @@
+// language: JavaScript, file: commands/system/menu.js
 'use strict';
+const fs = require('fs');
+const path = require('path');
 const { getRandomBanner } = require('../../lib/menuBanner');
 const { menuBox } = require('../../lib/menuBox');
 const {
@@ -14,6 +17,20 @@ const { generateWAMessageFromContent, proto, prepareWAMessageMedia } = require('
 const _SC = {a:'ᴀ',b:'ʙ',c:'ᴄ',d:'ᴅ',e:'ᴇ',f:'ғ',g:'ɢ',h:'ʜ',i:'ɪ',j:'ᴊ',k:'ᴋ',l:'ʟ',m:'ᴍ',n:'ɴ',o:'ᴏ',p:'ᴘ',q:'Q',r:'ʀ',s:'s',t:'ᴛ',u:'ᴜ',v:'ᴠ',w:'ᴡ',x:'x',y:'ʏ',z:'ᴢ'};
 const sc = str => String(str).toLowerCase().split('').map(c=>_SC[c]||c).join('');
 const clockString = ms => [Math.floor(ms/3600000),Math.floor(ms/60000)%60,Math.floor(ms/1000)%60].map(v=>String(v).padStart(2,'0')).join(':');
+
+const MENU_AUDIO = path.join(process.cwd(), 'assets', 'menu_audio.mp3');
+async function maybeSendMenuAudio(sock, from) {
+    if (!fs.existsSync(MENU_AUDIO)) return;
+    try {
+        await sock.sendMessage(from, {
+            audio   : fs.readFileSync(MENU_AUDIO),
+            mimetype: 'audio/mpeg',
+            ptt     : false,
+        });
+    } catch (e) {
+        console.log('[menu] audio send failed:', e.message);
+    }
+}
 
 async function sendCategoryMenu(sock, msg, ctx, catKey) {
     if (String(catKey).trim().toLowerCase() === 'more') {
@@ -68,29 +85,33 @@ function greeting() {
 }
 
 async function execute(sock, msg, args, ctx) {
-    // === DESIGN ENGINE - PER SESSION FIX ===
-    try{
-      const { getDesignIdFor, render } = require('../../lib/menuEngine');
-      let chatId = msg.chat || ctx.from;
-      let senderId = msg.key?.participant || msg.sender || ctx.sender || chatId;
-      const skin = getDesignIdFor(chatId, senderId);
+    // === DESIGN ENGINE ===
+    try {
+        const { getDesignIdFor, render } = require('../../lib/menuEngine');
+        const chatId = msg.chat || ctx.from;
+        const senderId = msg.key?.participant || msg.sender || ctx.sender || chatId;
+        const skin = getDesignIdFor(chatId, senderId);
 
-      if(skin!== 'default'){
-        try{
-          await render(sock,msg,args,skin,ctx);
-          return;
-        }catch(e){
-          console.log('[MENU DEBUG] render error',e);
-          await sock.sendMessage(chatId,{text:`❌ Design "${skin}" failed:\n${e.message}`});
-          return;
+        if (skin !== 'default') {
+            try {
+                await render(sock, msg, args, skin, ctx);
+                await maybeSendMenuAudio(sock, ctx.from);
+                return;
+            } catch (e) {
+                console.log('[MENU] skin "' + skin + '" failed:', e.message);
+                // fall through to stock menu
+            }
         }
-      }
-    }catch(e){ console.log('skin outer error',e); }
+    } catch (e) { console.log('[MENU] skin outer error:', e.message); }
     // === END DESIGN ENGINE ===
 
-    const s = ctx.settings; const prefix = s.prefix || '.'; const name = ctx.pushName || sc(s.ownerName);
-    const uptime = clockString(process.uptime() * 1000); const now = new Date();
-    const date = now.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }); const time = now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const s = ctx.settings;
+    const prefix = s.prefix || '.';
+    const name = ctx.pushName || sc(s.ownerName);
+    const uptime = clockString(process.uptime() * 1000);
+    const now = new Date();
+    const date = now.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+    const time = now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
     const str = `❤️ *_ʜᴇʟʟᴏ ${name}, ${greeting()}!_* 🥳
 ╭═══〘 𝑴𝑨𝑫𝑨𝑹𝑨 𝑿-𝑴𝑫 〙═══⊷❍
@@ -106,12 +127,31 @@ async function execute(sock, msg, args, ctx) {
 
 *Q̲ᴜɪᴄᴋ:* ${prefix}ʙᴏᴛᴍᴇɴᴜ | ${prefix}ɢʀᴏᴜᴘᴍᴇɴᴜ | ${prefix}ᴅʟᴍᴇɴᴜ`;
 
+    // Banner image — from menuBanner or assets/menuimage.jpg
     let bannerImg = null;
     try {
+        // Try random banner first
         const localBanner = getRandomBanner(ctx.sender);
-        if (localBanner && fs.existsSync(localBanner))
-            bannerImg = await prepareWAMessageMedia({ image: fs.readFileSync(localBanner) }, { upload: sock.waUploadToServer });
+        if (localBanner && fs.existsSync(localBanner)) {
+            bannerImg = await prepareWAMessageMedia(
+                { image: fs.readFileSync(localBanner) },
+                { upload: sock.waUploadToServer }
+            );
+        }
     } catch {}
+
+    // Fallback: assets/menuimage.jpg
+    if (!bannerImg) {
+        try {
+            const menuImg = path.join(process.cwd(), 'assets', 'menuimage.jpg');
+            if (fs.existsSync(menuImg)) {
+                bannerImg = await prepareWAMessageMedia(
+                    { image: fs.readFileSync(menuImg) },
+                    { upload: sock.waUploadToServer }
+                );
+            }
+        } catch {}
+    }
 
     const categoryRows = Object.entries(getMenuCategoryCatalog()).map(([key, meta]) => ({
         title: `${meta.e} ${meta.l}`,
@@ -120,7 +160,7 @@ async function execute(sock, msg, args, ctx) {
     }));
     const rows = [
         ...categoryRows,
-        { title: "📢 CHANNEL", description: `Join ${s.botName} channel`, id: "madara_channel" },
+        { title: '📢 CHANNEL', description: `Join ${s.botName} channel`, id: 'madara_channel' },
     ];
     const sections = [];
     for (let i = 0; i < rows.length; i += 10) {
@@ -136,32 +176,39 @@ async function execute(sock, msg, args, ctx) {
         interactiveMessage: proto.Message.InteractiveMessage.create({
             body: proto.Message.InteractiveMessage.Body.create({ text: str }),
             footer: proto.Message.InteractiveMessage.Footer.create({ text: `© Powered by ${s.botName}` }),
-            header: proto.Message.InteractiveMessage.Header.create({ title: `${sc(s.botName)}`, hasMediaAttachment:!!bannerImg, imageMessage: bannerImg?.imageMessage || undefined }),
+            header: proto.Message.InteractiveMessage.Header.create({
+                title: sc(s.botName),
+                hasMediaAttachment: !!(bannerImg && (bannerImg.imageMessage || bannerImg.videoMessage)),
+                imageMessage: bannerImg?.imageMessage || undefined,
+            }),
             nativeFlowMessage: proto.Message.InteractiveMessage.NativeFlowMessage.create({
                 buttons: [
-                    { name: "quick_reply", buttonParamsJson: JSON.stringify({ display_text: "⚙️ SYSTEM", id: "madara_cat_system" }) },
-                    { name: "quick_reply", buttonParamsJson: JSON.stringify({ display_text: "👥 GROUP", id: "madara_cat_group" }) },
-                    { name: "single_select", buttonParamsJson: JSON.stringify({ title: "📂 ᴍᴀᴅᴀʀᴀ ᴍᴇɴᴜ", sections }) }
-                ]
-            })
-        })
+                    { name: 'quick_reply', buttonParamsJson: JSON.stringify({ display_text: '⚙️ SYSTEM', id: 'madara_cat_system' }) },
+                    { name: 'quick_reply', buttonParamsJson: JSON.stringify({ display_text: '👥 GROUP', id: 'madara_cat_group' }) },
+                    { name: 'single_select', buttonParamsJson: JSON.stringify({ title: '📂 ᴍᴀᴅᴀʀᴀ ᴍᴇɴᴜ', sections }) },
+                ],
+            }),
+        }),
     }, { quoted: msg });
 
     await sock.relayMessage(ctx.from, menuMsg.message, {
         messageId: menuMsg.key.id,
         additionalNodes: [{
-            tag: "biz", attrs: {},
-            content: [{ tag: "interactive", attrs: { type: "native_flow", v: "1" }, content: [{ tag: "native_flow", attrs: { v: "9", name: "mixed" } }] }]
-        }]
+            tag: 'biz', attrs: {},
+            content: [{ tag: 'interactive', attrs: { type: 'native_flow', v: '1' }, content: [{ tag: 'native_flow', attrs: { v: '9', name: 'mixed' } }] }],
+        }],
     });
+
+    // Audio after stock menu sends
+    await maybeSendMenuAudio(sock, ctx.from);
 }
 
 module.exports = {
-    name: 'menu',
-    aliases: ['commands', 'cmds', 'help', 'h', 'main'],
+    name    : 'menu',
+    aliases : ['commands', 'cmds', 'help', 'h', 'main'],
     category: 'system',
-    desc: 'sʜᴏᴡ ᴄᴏᴍᴀɴᴅ ᴍᴇɴᴜ',
-    usage: '.menu',
+    desc    : 'sʜᴏᴡ ᴄᴏᴍᴀɴᴅ ᴍᴇɴᴜ',
+    usage   : '.menu',
     waitReact: false,
     execute,
     sendCategoryMenu,
