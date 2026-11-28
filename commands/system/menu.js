@@ -2,7 +2,6 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
-const { getRandomBanner } = require('../../lib/menuBanner');
 const { menuBox } = require('../../lib/menuBox');
 const {
     CATEGORY_META: CAT,
@@ -12,7 +11,7 @@ const {
     resolveCategory,
     splitMenuLines,
 } = require('../../lib/menuCategories');
-const { generateWAMessageFromContent, proto, prepareWAMessageMedia } = require('@itsliaaa/baileys');
+const { generateWAMessageFromContent, proto } = require('@itsliaaa/baileys');
 
 const _SC = {a:'ᴀ',b:'ʙ',c:'ᴄ',d:'ᴅ',e:'ᴇ',f:'ғ',g:'ɢ',h:'ʜ',i:'ɪ',j:'ᴊ',k:'ᴋ',l:'ʟ',m:'ᴍ',n:'ɴ',o:'ᴏ',p:'ᴘ',q:'Q',r:'ʀ',s:'s',t:'ᴛ',u:'ᴜ',v:'ᴠ',w:'ᴡ',x:'x',y:'ʏ',z:'ᴢ'};
 const sc = str => String(str).toLowerCase().split('').map(c=>_SC[c]||c).join('');
@@ -130,31 +129,8 @@ async function execute(sock, msg, args, ctx) {
 
 *Q̲ᴜɪᴄᴋ:* ${prefix}ʙᴏᴛᴍᴇɴᴜ | ${prefix}ɢʀᴏᴜᴘᴍᴇɴᴜ | ${prefix}ᴅʟᴍᴇɴᴜ`;
 
-    // Banner image — from menuBanner or assets/menuimage.jpg
-    let bannerImg = null;
-    try {
-        // Try random banner first
-        const localBanner = getRandomBanner(ctx.sender);
-        if (localBanner && fs.existsSync(localBanner)) {
-            bannerImg = await prepareWAMessageMedia(
-                { image: fs.readFileSync(localBanner) },
-                { upload: sock.waUploadToServer }
-            );
-        }
-    } catch {}
-
-    // Fallback: assets/menuimage.jpg
-    if (!bannerImg) {
-        try {
-            const menuImg = path.join(process.cwd(), 'assets', 'menuimage.jpg');
-            if (fs.existsSync(menuImg)) {
-                bannerImg = await prepareWAMessageMedia(
-                    { image: fs.readFileSync(menuImg) },
-                    { upload: sock.waUploadToServer }
-                );
-            }
-        } catch {}
-    }
+    // No image in stock nativeFlowMessage — image+interactive causes "Update WhatsApp" on modern clients.
+    // Audio is sent separately below instead.
 
     const categoryRows = Object.entries(getMenuCategoryCatalog()).map(([key, meta]) => ({
         title: `${meta.e} ${meta.l}`,
@@ -181,8 +157,7 @@ async function execute(sock, msg, args, ctx) {
             footer: proto.Message.InteractiveMessage.Footer.create({ text: `© Powered by ${s.botName}` }),
             header: proto.Message.InteractiveMessage.Header.create({
                 title: sc(s.botName),
-                hasMediaAttachment: !!(bannerImg && (bannerImg.imageMessage || bannerImg.videoMessage)),
-                imageMessage: bannerImg?.imageMessage || undefined,
+                hasMediaAttachment: false,
             }),
             nativeFlowMessage: proto.Message.InteractiveMessage.NativeFlowMessage.create({
                 buttons: [
@@ -194,16 +169,22 @@ async function execute(sock, msg, args, ctx) {
         }),
     }, { quoted: msg });
 
-    await sock.relayMessage(ctx.from, menuMsg.message, {
-        messageId: menuMsg.key.id,
-        additionalNodes: [{
-            tag: 'biz', attrs: {},
-            content: [{ tag: 'interactive', attrs: { type: 'native_flow', v: '1' }, content: [{ tag: 'native_flow', attrs: { v: '9', name: 'mixed' } }] }],
-        }],
-    });
+    try {
+        await sock.relayMessage(ctx.from, menuMsg.message, {
+            messageId: menuMsg.key.id,
+            additionalNodes: [{
+                tag: 'biz', attrs: {},
+                content: [{ tag: 'interactive', attrs: { type: 'native_flow', v: '1' }, content: [{ tag: 'native_flow', attrs: { v: '9', name: 'mixed' } }] }],
+            }],
+        });
+    } catch (e) {
+        // nativeFlowMessage failed — send plain text fallback
+        console.log('[menu] nativeFlow failed, sending plain text:', e.message);
+        await sock.sendMessage(ctx.from, { text: str }, { quoted: msg });
+    }
 
-    // No audio after stock menu — it already has image+text+buttons.
-    // WA silently drops the whole message when too many media types are combined.
+    // Audio after stock menu (no image conflict — interactive has no media)
+    await maybeSendMenuAudio(sock, ctx.from);
 }
 
 module.exports = {
