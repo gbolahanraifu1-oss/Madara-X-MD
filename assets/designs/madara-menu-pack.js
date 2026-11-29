@@ -44,8 +44,9 @@ const STYLES = {
     kord:      { title: 'MADARA · KORD', top: '┌────═━┈', bottom: '└───────═━┈┈━═──────┘', item: '│', section: '┏', end: '┕' },
 };
 
-const MENU_IMG = path.join(process.cwd(), 'assets', 'menuimage.jpg');
-const MENU_VID = path.join(process.cwd(), 'assets', 'menuvideo.mp4');
+// Audio path — sent separately after text+button, NOT combined with image/video.
+// WA drops messages that mix image/video + buttons. Rule: text+button ✅  image+button ❌
+const MENU_AUDIO = path.join(process.cwd(), 'assets', 'menu_audio.mp3');
 
 function clean(value) {
     return String(value || '').replace(/\r?\n/g, ' ').trim();
@@ -104,38 +105,45 @@ function buildCaption(key, ctx, categoryMap) {
     return lines.join('\n');
 }
 
+/**
+ * renderDesign — text + button ONLY.
+ *
+ * WA rule: image/video + button = dropped silently.
+ *          text + button = works fine.
+ *          audio (separate message) + text + button = works fine.
+ *
+ * Audio is sent as a separate message AFTER the text card.
+ * menuimage.jpg / menuvideo.mp4 are intentionally NOT used here.
+ */
 async function renderDesign(key, sock, msg, args, skinId, ctx, categoryMap) {
     var caption = buildCaption(key, ctx, categoryMap);
     var footer = (ctx.settings && ctx.settings.FOOTER) || settings.FOOTER || '';
     var body = caption + footer;
     var quoted = msg ? { quoted: msg } : {};
 
-    if (fs.existsSync(MENU_IMG)) {
-        await sock.sendMessage(ctx.from, {
-            image: fs.readFileSync(MENU_IMG),
-            caption: body
-        }, quoted);
-        return;
-    }
-
-    if (fs.existsSync(MENU_VID)) {
-        await sock.sendMessage(ctx.from, {
-            video: fs.readFileSync(MENU_VID),
-            mimetype: 'video/mp4',
-            caption: body
-        }, quoted);
-        return;
-    }
-
+    // Send text + back button (no image, no video — WA drops image+button combos)
     await sock.sendMessage(ctx.from, {
         text: body,
         buttons: [{ buttonId: 'madara_back_menu', buttonText: { displayText: '⬅️ BACK TO MENU' }, type: 1 }],
-        headerType: 1
+        headerType: 1,
     }, quoted);
+
+    // Audio as separate message — works fine after text+button
+    if (fs.existsSync(MENU_AUDIO)) {
+        try {
+            await sock.sendMessage(ctx.from, {
+                audio: fs.readFileSync(MENU_AUDIO),
+                mimetype: 'audio/mpeg',
+                ptt: false,
+            });
+        } catch (e) {
+            console.log('[menu-pack] audio send failed:', e.message);
+        }
+    }
 }
 
 module.exports = {
     DESIGNS: DESIGNS,
     buildCaption: buildCaption,
-    renderDesign: renderDesign
+    renderDesign: renderDesign,
 };
