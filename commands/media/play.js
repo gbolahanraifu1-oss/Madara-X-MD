@@ -4,7 +4,7 @@
 const megan             = require('../../lib/megan');
 const { downloadMedia } = require('../../lib/media');
 const { menuBox }       = require('../../lib/menuBox');
-const { field, divider, boldItalic, boxify } = require('../../lib/styleBox');
+const { field, divider, boldItalic, boxify } = require('../../utils/styleBox');
 const database          = require('../../utils/database');
 const axios             = require('axios');
 
