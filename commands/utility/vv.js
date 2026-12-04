@@ -1,5 +1,22 @@
 'use strict';
-
+/*
+ * commands/utility/vv.js — View-once reveal | MADARA X-MD
+ *
+ * HOW IT WORKS (two-part system):
+ *
+ *   PART 1 — Auto-capture (captureViewOnce, called from pairManager messages.upsert):
+ *     Downloads the buffer immediately while media keys are still valid.
+ *     Stored in global.__vvCache keyed by message ID.
+ *     REQUIRES the socket to be using an ANDROID browser identity, not macOS/Chrome/Ubuntu.
+ *     WA sends view-once stubs to web clients — nothing to download if browser is wrong.
+ *
+ *   PART 2 — Command (.vv / .viewonce / .vo / .rvo):
+ *     Looks up stanzaId in __vvCache first.
+ *     Falls back to vv-store message object + re-download.
+ *     Falls back to phone resend (25s wait).
+ *
+ * Place at: commands/utility/vv.js
+ */
 
 const { downloadViewOnceMedia, unwrapViewOnce } = require('../../lib/vv-media');
 const { getStoredMessage }                       = require('../../lib/vv-store');
