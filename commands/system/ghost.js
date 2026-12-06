@@ -19,7 +19,7 @@ module.exports = {
         const footer = s.FOOTER || '';
 
         // ── Self JID ──────────────────────────────────────────────────────────
-        const rawId  = String(sock.user?.id || '').split(':')[0];
+        const rawId   = String(sock.user?.id || '').split(':')[0];
         const selfJid = rawId.includes('@') ? rawId : `${rawId}@s.whatsapp.net`;
         const dm = (content) => sock.sendMessage(
             selfJid,
@@ -43,7 +43,6 @@ module.exports = {
 
         // ── Unwrap view-once layers ───────────────────────────────────────────
         let tmsg = ctxInfo.quotedMessage;
-        // unwrap nested wrappers up to 6 levels
         for (let i = 0; i < 6; i++) {
             const vo = tmsg.viewOnceMessageV2 || tmsg.viewOnceMessage || tmsg.viewOnceMessageV2Extension;
             if (vo?.message) { tmsg = vo.message; break; }
@@ -65,72 +64,67 @@ module.exports = {
 
         if (!mediaObj?.mediaKey) {
             return dm(
-                `❌ *Media key missing* — view-once stubs have no downloadable content.\n` +
-                `_Make sure the bot received this message live with Android browser identity._${footer}`
+                `❌ *Media key missing.*\n` +
+                `_The bot must receive the view-once LIVE while running with Android browser identity.\n` +
+                `Restart the bot (pairManager fix applied) then ask the sender to send again._${footer}`
             ).catch(() => {});
         }
 
-        // ── Download ──────────────────────────────────────────────────────────
+        // ── Build download target ─────────────────────────────────────────────
+        // remoteJid: use the chat the command was run in (most reliable for group/DM)
+        // stanzaId: the original view-once message ID
+        // participant: sender inside a group (required for group media reupload)
+        const remoteJid = msg.key.remoteJid || ctx.from;
+        const participant = ctxInfo.participant || ctxInfo.remoteJid?.includes('@s.whatsapp.net')
+            ? (ctxInfo.participant || undefined)
+            : undefined;
+
         const target = {
-            key    : {
-                remoteJid  : ctxInfo.remoteJid || ctx.from,
-                id         : ctxInfo.stanzaId,
-                participant: ctxInfo.participant || undefined,
-            },
+            key    : { remoteJid, id: ctxInfo.stanzaId, participant },
             message: { [mediaType]: mediaObj },
         };
 
+        console.log('[Ghost] downloading', mediaType, '| remoteJid:', remoteJid, '| stanzaId:', ctxInfo.stanzaId);
+
+        // ── Download — primary then stream fallback ───────────────────────────
         let buf;
         try {
             buf = await downloadMediaMessage(
-                target,
-                'buffer',
-                {},
+                target, 'buffer', {},
                 { logger: silentLogger, reuploadRequest: m => sock.updateMediaMessage(m) }
             );
-        } catch (_) {
-            // Stream fallback
+        } catch (e1) {
+            console.warn('[Ghost] downloadMediaMessage failed:', e1.message, '— trying stream');
             try {
                 const stream = await downloadContentFromMessage(mediaObj, mediaType.replace('Message', ''));
                 const chunks = [];
                 for await (const chunk of stream) chunks.push(chunk);
                 buf = Buffer.concat(chunks);
             } catch (e2) {
+                console.error('[Ghost] stream fallback failed:', e2.message);
                 await dm(`❌ *Ghost failed:* ${e2.message}${footer}`).catch(() => {});
-                console.error('[Ghost] download error:', e2.message);
                 return;
             }
         }
 
         if (!Buffer.isBuffer(buf) || !buf.length) {
-            return dm(`❌ *Ghost failed:* empty buffer received.${footer}`).catch(() => {});
+            await dm(`❌ *Ghost failed:* empty buffer.${footer}`).catch(() => {});
+            return;
         }
 
         // ── Send to self DM ───────────────────────────────────────────────────
         try {
             if (imgMsg) {
-                await dm({
-                    image  : buf,
-                    caption: `👻 *ɢʜᴏsᴛ — ᴠɪᴇᴡ-ᴏɴᴄᴇ ʀᴇᴠᴇᴀʟᴇᴅ*${footer}`,
-                    mimetype: mediaObj.mimetype || 'image/jpeg',
-                });
+                await dm({ image: buf, caption: `👻 *ɢʜᴏsᴛ — ᴠɪᴇᴡ-ᴏɴᴄᴇ ʀᴇᴠᴇᴀʟᴇᴅ*${footer}`, mimetype: mediaObj.mimetype || 'image/jpeg' });
             } else if (vidMsg) {
-                await dm({
-                    video  : buf,
-                    caption: `👻 *ɢʜᴏsᴛ — ᴠɪᴇᴡ-ᴏɴᴄᴇ ᴠɪᴅᴇᴏ ʀᴇᴠᴇᴀʟᴇᴅ*${footer}`,
-                    mimetype: mediaObj.mimetype || 'video/mp4',
-                });
+                await dm({ video: buf, caption: `👻 *ɢʜᴏsᴛ — ᴠɪᴇᴡ-ᴏɴᴄᴇ ᴠɪᴅᴇᴏ ʀᴇᴠᴇᴀʟᴇᴅ*${footer}`, mimetype: mediaObj.mimetype || 'video/mp4' });
             } else {
-                await dm({
-                    audio   : buf,
-                    mimetype: mediaObj.mimetype || 'audio/ogg; codecs=opus',
-                    ptt     : !!mediaObj.ptt,
-                });
+                await dm({ audio: buf, mimetype: mediaObj.mimetype || 'audio/ogg; codecs=opus', ptt: !!mediaObj.ptt });
             }
-            console.log('[Ghost] revealed to self DM | type:', mediaType.replace('Message', ''));
+            console.log('[Ghost] ✅ sent to self DM | type:', mediaType.replace('Message', ''), '| bytes:', buf.length);
         } catch (e) {
-            await dm(`❌ *Ghost send failed:* ${e.message}${footer}`).catch(() => {});
             console.error('[Ghost] send error:', e.message);
+            await dm(`❌ *Ghost send failed:* ${e.message}${footer}`).catch(() => {});
         }
     },
 };
