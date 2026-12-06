@@ -17,49 +17,43 @@ function buildPingHtml(ms) {
 <html>
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="viewport" content="width=800, initial-scale=1.0">
 <title>MADARA X-MD · Ping</title>
 <style>
   *{margin:0;padding:0;box-sizing:border-box}
-  html,body{width:100%;height:100%;overflow:hidden;background:#000}
-  body{display:flex;align-items:center;justify-content:center;font-family:Inter,system-ui,sans-serif;padding:0}
+  /* FIXED SIZE - NO VH, NO % - THIS STOPS THE SHRINK */
+  html,body{width:800px;height:360px;overflow:hidden;background:#000}
+  body{display:flex;align-items:center;justify-content:center;font-family:Inter,system-ui,sans-serif}
   .card{
-    width:100%;height:80vh; /* REDUCED HEIGHT TO 80 */
-    max-width:100%;max-height:80vh;
-    padding:14px 22px;border-radius:0;color:#fff;
+    width:800px;height:360px;flex-shrink:0;
+    padding:18px 24px;color:#fff;
     background:linear-gradient(90deg,#1a0a0a,#0d0d10 55%,#140505);
-    border:none;
     position:relative;overflow:hidden;
     display:flex;flex-direction:column;justify-content:center;
   }
-  /* === SHARINGAN - FIT INSIDE CARD BG, MINIMUM OPACITY === */
+  /* SHARINGAN - FIT INSIDE, LOW OPACITY */
   .sharingan-wrap{
-    position:absolute;
-    right:12px;top:50%;transform:translateY(-50%);
-    width:260px;height:260px;
-    z-index:0;opacity:0.14;pointer-events:none; /* MINIMUM OPACITY */
+    position:absolute;right:20px;top:50%;transform:translateY(-50%);
+    width:240px;height:240px;
+    z-index:0;opacity:0.14;pointer-events:none;
   }
-  .sharingan{
-    width:100%;height:100%;
-    animation:spin 14s linear infinite;
-    filter:drop-shadow(0 0 20px #ff0000);
-  }
+  .sharingan{width:100%;height:100%;animation:spin 14s linear infinite;filter:drop-shadow(0 0 20px #ff0000)}
   @keyframes spin{to{transform:rotate(360deg)}}
   .top{display:flex;align-items:center;gap:10px;position:relative;z-index:2}
-  .logo{width:40px;height:40px;border-radius:12px;background:linear-gradient(135deg,#ff2a2a,#7a0000);display:flex;align-items:center;justify-content:center;font-size:19px;box-shadow:0 8px 20px rgba(255,0,0,.4)}
-  .top h1{font-size:17px}
+  .logo{width:38px;height:38px;border-radius:12px;background:linear-gradient(135deg,#ff2a2a,#7a0000);display:flex;align-items:center;justify-content:center;font-size:18px;box-shadow:0 8px 20px rgba(255,0,0,.4)}
+  .top h1{font-size:16px}
   .top p{font-size:11px;color:#999;margin-top:1px}
   .live{margin-left:auto;display:flex;align-items:center;gap:6px;font-size:10px;font-weight:700;background:#12281a;border:1px solid #2a5a3a;color:#6dff8a;padding:6px 11px;border-radius:100px}
   .live i{width:7px;height:7px;background:#2aff7a;border-radius:50%;display:block;box-shadow:0 0 10px #2aff7a;animation:blink 1s infinite}
   @keyframes blink{50%{opacity:.3}}
-  .ghost{position:relative;z-index:2;margin-top:10px}
+  .ghost{position:relative;z-index:2;margin-top:8px}
   .ghost small{font-size:10px;letter-spacing:3px;color:#ff3333;font-weight:800}
-  .ghost h2{font-size:30px;line-height:.95;font-weight:900;letter-spacing:-1px;text-transform:uppercase}
+  .ghost h2{font-size:28px;line-height:.95;font-weight:900;letter-spacing:-1px;text-transform:uppercase}
   .ghost h2 em{color:#ff1a1a;font-style:normal;text-shadow:0 0 25px #ff0000}
   .main{display:flex;gap:14px;margin-top:12px;position:relative;z-index:2}
-  .left{flex:1.4;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.06);border-radius:18px;padding:12px 16px;display:flex;flex-direction:column;justify-content:center}
+  .left{flex:1.4;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.06);border-radius:18px;padding:12px 16px}
   .left small{font-size:10px;letter-spacing:2px;color:#888}
-  .big{font-size:42px;font-weight:800;margin:4px 0 1px;line-height:1}
+  .big{font-size:40px;font-weight:800;margin:4px 0 1px;line-height:1}
   .big span{font-size:16px;color:#ff5a5a}
   #statusText{font-size:12px;color:#aaa}
   .bar{height:7px;background:#222;border-radius:20px;overflow:hidden;margin-top:10px}
