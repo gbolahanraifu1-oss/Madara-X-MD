@@ -1,16 +1,6 @@
-name: instabox-keepalive
-on:
-  schedule:
-    - cron: "*/10 * * * *"
-  workflow_dispatch: {}
-
-jobs:
-  ping:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Renew activity lease
+      - name: Renew activity lease (debug)
         run: |
-          curl -sf -X PUT \
+          curl -v -X PUT \
             "https://api.instabox.sh/v1/machines/${{ secrets.INSTABOX_MACHINE }}/activity-leases/keepalive" \
             -H "X-API-Key: ${{ secrets.INSTABOX_API_KEY }}" \
             -H "content-type: application/json" \
