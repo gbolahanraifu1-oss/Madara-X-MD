@@ -15,3 +15,8 @@ jobs:
             -H "X-API-Key: ${{ secrets.INSTABOX_API_KEY }}" \
             -H "content-type: application/json" \
             -d '{"ttlSeconds": 900}'
+
+      - name: List machines (debug)
+        run: |
+          curl -s -X GET "https://api.instabox.sh/v1/machines" \
+            -H "X-API-Key: ${{ secrets.INSTABOX_API_KEY }}" | jq .
