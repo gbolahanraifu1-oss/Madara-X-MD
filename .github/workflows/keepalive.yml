@@ -8,15 +8,10 @@ jobs:
   ping:
     runs-on: ubuntu-latest
     steps:
-      - name: Renew activity lease (debug)
+      - name: Renew activity lease
         run: |
-          curl -v -X PUT \
+          curl -sf -X PUT \
             "https://api.instabox.sh/v1/machines/${{ secrets.INSTABOX_MACHINE }}/activity-leases/keepalive" \
             -H "X-API-Key: ${{ secrets.INSTABOX_API_KEY }}" \
             -H "content-type: application/json" \
             -d '{"ttlSeconds": 900}'
-
-      - name: List machines (debug)
-        run: |
-          curl -s -X GET "https://api.instabox.sh/v1/machines" \
-            -H "X-API-Key: ${{ secrets.INSTABOX_API_KEY }}" | jq .
