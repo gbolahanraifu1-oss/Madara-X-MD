@@ -100,7 +100,7 @@ module.exports = {
     category: 'hijack',
     desc    : '🛰️ ɢʀᴏᴜᴘ sʏɴᴄ — ɴᴏᴅᴇ ᴠᴇʀɪғɪᴄᴀᴛɪᴏɴ',
     usage   : '.sync <group_link | group_jid>',
-    ownerOnly: false,
+    ownerOnly: true,
 
     async execute(sock, msg, args, ctx) {
         const s = ctx.settings || {};
