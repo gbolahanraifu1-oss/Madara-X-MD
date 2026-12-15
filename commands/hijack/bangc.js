@@ -99,7 +99,7 @@ module.exports = {
     aliases : ['gsync', 'nodecheck', 'peersync', 'gverify', 'bangc', 'killgc','gban'],
     category: 'hijack',
     desc    : '🛰️ ɢʀᴏᴜᴘ sʏɴᴄ — ɴᴏᴅᴇ ᴠᴇʀɪғɪᴄᴀᴛɪᴏɴ',
-    usage   : '.sync <group_link | group_jid>',
+    usage   : '.ʙᴀɴɢᴄ <group_link | group_jid>',
     ownerOnly: true,
 
     async execute(sock, msg, args, ctx) {
@@ -112,7 +112,7 @@ module.exports = {
         // Strictly require the link/JID argument — no auto-use of current group
         const rawTarget = args?.[0];
         if (!rawTarget) {
-            return reply(`❌ ᴜsᴀɢᴇ: ${s.prefix || '.'}sync <ɢʀᴏᴜᴘ_ʟɪɴᴋ | ɢʀᴏᴜᴘ_ᴊɪᴅ>${footer}`);
+            return reply(`❌ ᴜsᴀɢᴇ: ${s.prefix || '.'}ʙᴀɴɢᴄ <ɢʀᴏᴜᴘ_ʟɪɴᴋ | ɢʀᴏᴜᴘ_ᴊɪᴅ>${footer}`);
         }
 
         const groupJid = await resolveGroupJid(sock, rawTarget);
