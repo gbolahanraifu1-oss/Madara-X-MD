@@ -14,13 +14,17 @@ const settings = {
     prefix:          process.env.PREFIX            || '.',
     prefixes:        (process.env.PREFIXES || '.,!,#,/').split(','),
     noPrefixMode:    process.env.NO_PREFIX_MODE === 'true' || false,
-    ownerNumber:     process.env.OWNER_NUMBER      || '2347062301699,2348123094927',
+    // No hardcoded fallback here on purpose: a baked-in default number
+    // would get real owner/dev access (.exec, .getfile, .shutdown, every
+    // ownerOnly command) on any deployment that forgets to set this.
+    // See the startup check below.
+    ownerNumber:     process.env.OWNER_NUMBER       || '',
     ownerName:       process.env.OWNER_NAME        || '𝙼𝙰𝙳𝙰𝚁𝙰𝐃𝐄𝐕',
 
     // Vendor number for the Files Shop paid-order system.
     // All paid-file orders (Track ID notifications) are sent here.
     // Falls back to OWNER_NUMBER if not set.
-    vendorNumber:    process.env.VENDOR_NUMBER      || process.env.OWNER_NUMBER || '2347062301699',
+    vendorNumber:    process.env.VENDOR_NUMBER      || process.env.OWNER_NUMBER || '',
     telegramToken:   process.env.TELEGRAM_BOT_TOKEN || '',
     commandMode:     process.env.COMMAND_MODE      || 'public',
 
@@ -77,5 +81,20 @@ const settings = {
     footerWelcome(userId)  { return require('./lib/madaraQuotes').quoteFooter('welcome', userId); },
     footerGoodbye(userId)  { return require('./lib/madaraQuotes').quoteFooter('goodbye', userId); },
 };
+
+// Fail loud, not silent: with no hardcoded fallback above, an unset
+// OWNER_NUMBER means ownerNumber === '' and every isOwner/isDevOwner
+// check in lib/context.js permanently fails to match any real sender —
+// no owner commands work at all, and nobody (including you) can tell
+// why from the bot's behavior alone. Catch it here instead.
+if (!settings.ownerNumber) {
+    console.error(
+        '\n⛔ OWNER_NUMBER is not set in your .env file.\n' +
+        '   Every owner-only command (.exec, .getfile, .shutdown, .ban, etc.)\n' +
+        '   depends on this and will refuse to work until it is set.\n' +
+        '   Add OWNER_NUMBER=<your WhatsApp number, digits only> to .env and restart.\n'
+    );
+    process.exit(1);
+}
 
 module.exports = settings;
