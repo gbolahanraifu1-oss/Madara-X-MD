@@ -1,26 +1,26 @@
+// language: JavaScript, file: commands/system/device.js
 'use strict';
 
 const deviceCache = new Map();
 
-// UPDATED SIGNATURES FOR WA 2026
-function getDeviceName(id) {
-    const signatures = {
-        '3EB0': '🍎 iPhone / iOS',
-        '3A': '🤖 Android Phone',
-        'A5F': '🤖 Android Phone',
-        'A57': '🤖 Android Phone', // NEW 2026
-        'A3F': '🤖 Android Phone',
-        'A7B': '🤖 Android Phone', // NEW 2026
-        'BAE5': '💻 WhatsApp Web / Desktop',
-        'BAE6': '💻 WhatsApp Web / Desktop',
-        '5EB0': '📱 iPad / iOS Tablet',
-        '3F': '🏢 Business API',
-        '1A': '📞 KaiOS / Feature Phone',
-        'E3B': '🤖 Android Business' // NEW 2026
-    };
+// Proper WA message ID prefix signatures
+const ID_SIGNATURES = [
+    { prefix: '3EB0', name: '💻 WhatsApp Web / Desktop' },
+    { prefix: 'BAE5', name: '🤖 Android Phone' },
+    { prefix: 'BAE6', name: '🤖 Android Phone' },
+    { prefix: 'BAE9', name: '🍎 iPhone / iOS' },
+    { prefix: '3A',   name: '🤖 Android Phone' },
+    { prefix: '3F',   name: '🏢 Business API / Cloud API' },
+    { prefix: '5E',   name: '📱 iPad / iOS Tablet' },
+    { prefix: '1A',   name: '📞 KaiOS / Feature Phone' },
+    { prefix: 'E3',   name: '🤖 Android Business' },
+];
 
-    for (const [prefix, name] of Object.entries(signatures)) {
-        if (id.startsWith(prefix)) return name;
+function getDeviceName(id) {
+    if (!id) return null;
+    const up = String(id).toUpperCase();
+    for (const { prefix, name } of ID_SIGNATURES) {
+        if (up.startsWith(prefix)) return name;
     }
     return null;
 }
@@ -30,7 +30,7 @@ function getContextInfo(message) {
     const seen = new Set();
     while (queue.length) {
         const node = queue.shift();
-        if (!node || typeof node!== 'object' || seen.has(node)) continue;
+        if (!node || typeof node !== 'object' || seen.has(node)) continue;
         seen.add(node);
         if (node.contextInfo) return node.contextInfo;
         for (const value of Object.values(node)) {
@@ -40,25 +40,35 @@ function getContextInfo(message) {
     return {};
 }
 
+function findDeviceListMetadata(msg) {
+    const candidates = [
+        msg?.message?.messageContextInfo?.deviceListMetadata,
+        msg?.msg?.messageContextInfo?.deviceListMetadata,
+        msg?.message?.deviceSentMessage?.message?.messageContextInfo?.deviceListMetadata,
+    ].filter(Boolean);
+    return candidates[0] || null;
+}
+
 function getPlatformFromMsg(msg) {
-    // Try to get platform from message object
     try {
-        const platform = msg.message?.deviceSentMessage?.device ||
-                         msg.message?.messageContextInfo?.device ||
-                         msg.userAgent?.platform;
-        if (platform) return platform;
-    } catch {}
-    return null;
+        return msg.message?.deviceSentMessage?.device
+            || msg.message?.messageContextInfo?.device
+            || msg.msg?.messageContextInfo?.device
+            || msg.userAgent?.platform
+            || null;
+    } catch { return null; }
 }
 
 function cleanMessageId(value) {
     return String(value || '').replace(/\s+/g, '').trim();
 }
 
-function getLidOrJid(jid) {
+function normalizeJid(jid) {
     if (!jid) return 'unknown';
-    const num = String(jid).split('@')[0].split(':')[0];
-    return num.length > 10? num : 'unknown';
+    const raw = String(jid);
+    const slot = raw.match(/:(\d+)@/)?.[1] || '0';
+    const num = raw.split('@')[0].split(':')[0].replace(/[^0-9]/g, '');
+    return { num: num || 'unknown', slot };
 }
 
 module.exports = {
@@ -74,66 +84,89 @@ module.exports = {
         const quotedId = cleanMessageId(contextInfo.stanzaId);
         const suppliedId = cleanMessageId(args.join(''));
         const messageId = suppliedId || quotedId || cleanMessageId(msg.key?.id);
-        const targetJid = contextInfo.participant || contextInfo.remoteJid || msg.key?.participant || msg.key?.remoteJid || ctx.sender;
 
-        const targetNumber = getLidOrJid(targetJid);
-        const deviceSlot = String(targetJid).match(/:(\d+)@/)?.[1] || '0';
-        const cacheKey = targetNumber + '@s.whatsapp.net';
+        const targetJid = contextInfo.participant
+            || contextInfo.remoteJid
+            || msg.key?.participant
+            || msg.key?.remoteJid
+            || ctx.sender;
+
+        const { num: targetNumber, slot: deviceSlot } = normalizeJid(targetJid);
+        const cacheKey = `${targetNumber}@s.whatsapp.net`;
+
+        const dlmd = findDeviceListMetadata(msg);
 
         let device = '❓ Unknown Device';
         let source = 'fallback';
 
-        // 1. CHECK MESSAGE ID FIRST - MOST RELIABLE NOW
+        // 1. Message ID signature (most reliable)
         if (messageId) {
-            const sig3 = messageId.slice(0, 3).toUpperCase();
-            const sig4 = messageId.slice(0, 4).toUpperCase();
-            device = getDeviceName(sig4) || getDeviceName(sig3) || device;
-            if (device!== '❓ Unknown Device') source = 'message ID signature';
-        }
-
-        // 2. TRY PLATFORM FROM MSG OBJECT
-        if (device === '❓ Unknown Device') {
-            const platform = getPlatformFromMsg(msg);
-            if (platform) {
-                device = platform.includes('android')? '🤖 Android Phone'
-                       : platform.includes('ios')? '🍎 iPhone / iOS'
-                       : platform.includes('web')? '💻 WhatsApp Web'
-                       : device;
-                if (device!== '❓ Unknown Device') source = 'message platform';
+            const hit = getDeviceName(messageId);
+            if (hit) {
+                device = hit;
+                source = 'message ID signature';
             }
         }
 
-        // 3. TRY CACHE
-        if (device === '❓ Unknown Device' && deviceCache.has(cacheKey)) {
+        // 2. Message platform field
+        if (device.includes('Unknown')) {
+            const platform = getPlatformFromMsg(msg);
+            if (platform) {
+                const p = String(platform).toLowerCase();
+                if (p.includes('android'))      { device = '🤖 Android Phone'; source = 'message platform'; }
+                else if (p.includes('ios'))     { device = '🍎 iPhone / iOS'; source = 'message platform'; }
+                else if (p.includes('web'))     { device = '💻 WhatsApp Web'; source = 'message platform'; }
+                else if (p.includes('business')){ device = '🏢 Business API'; source = 'message platform'; }
+            }
+        }
+
+        // 3. DeviceListMetadata account type
+        if (device.includes('Unknown') && dlmd) {
+            const st = dlmd.senderAccountType;
+            const rt = dlmd.receiverAccountType;
+            const typeStr = String(st ?? rt ?? '');
+            if (typeStr.includes('E2EE') || typeStr.includes('1')) {
+                device = '📱 E2EE Client';
+                source = 'deviceListMetadata';
+            }
+        }
+
+        // 4. Cache fallback
+        if (device.includes('Unknown') && deviceCache.has(cacheKey)) {
             device = deviceCache.get(cacheKey);
             source = 'device cache';
         }
 
-        // 4. CACHE IT
+        // 5. Store cache
         if (!device.includes('Unknown') && cacheKey) {
             deviceCache.set(cacheKey, device);
         }
 
-        // 5. ADD GUESS FOR NEW IDS
-        if (device.includes('Unknown') && messageId) {
-            const sig = messageId.slice(0, 3).toUpperCase();
-            if (sig.startsWith('A')) device = '🤖 Android Phone (New WA)';
-            if (sig.startsWith('B')) device = '💻 WhatsApp Web (New WA)';
-            if (sig.startsWith('3E')) device = '🍎 iPhone (New WA)';
-            if (!device.includes('Unknown')) source = 'heuristic guess';
+        const lines = [
+            `${device} *WhatsApp Device Info*`,
+            ``,
+            `👤 *User:* ${targetNumber}`,
+            `🆔 *Message ID:* ${messageId || 'Unavailable'}`,
+            `🔎 *ID Signature:* ${messageId ? messageId.slice(0, 4).toUpperCase() : 'N/A'}`,
+            `💻 *Device:* *${device}*`,
+            `📟 *Slot:* ${deviceSlot}`,
+            `📌 *Source:* ${source}`,
+        ];
+
+        if (dlmd) {
+            lines.push(
+                ``,
+                `📡 *DeviceListMetadata*`,
+                `├ senderKeyHash: ${dlmd.senderKeyHash ? 'present' : 'none'}`,
+                `├ senderTimestamp: ${dlmd.senderTimestamp || '?'}`,
+                `├ senderKeyIndexes: ${Array.isArray(dlmd.senderKeyIndexes) ? dlmd.senderKeyIndexes.length : 0}`,
+                `├ senderAccountType: ${dlmd.senderAccountType ?? '?'}`,
+                `└ receiverAccountType: ${dlmd.receiverAccountType ?? '?'}`
+            );
         }
 
-        await ctx.reply(
-            `${device} *WhatsApp Device Info*\n\n` +
-            `👤 *User:* ${targetNumber}\n` +
-            `🆔 *Message ID:* ${messageId || 'Unavailable'}\n` +
-            `🔎 *ID Signature:* ${messageId? messageId.slice(0, 4).toUpperCase() : 'N/A'}\n` +
-            `💻 *Device:* *${device}*\n` +
-            `📟 *Slot:* ${deviceSlot}\n` +
-            `📌 *Source:* ${source}\n\n` +
-            `_WA 2026 update: A57/A7B/E3B = New Android. Detection improved_` +
-            ctx.FOOTER
-        );
+        lines.push(``, `_Detection based on WA 2026 ID signatures + context metadata_`);
+        await ctx.reply(lines.join('\n') + ctx.FOOTER);
     },
 };
 
