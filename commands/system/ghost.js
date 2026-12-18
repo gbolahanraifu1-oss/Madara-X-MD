@@ -1,10 +1,23 @@
 'use strict';
 // commands/system/ghost.js — Silently reveal view-once → send to your own DM
+//
+// Uses the same capture/fallback chain as commands/utility/vv.js:
+//   1. global.__vvCache  — buffer captured live when the view-once first
+//      arrived (wired in lib/pairManager.js via vv.captureViewOnce on every
+//      messages.upsert). This is the only reliable path since WhatsApp
+//      changed media-key delivery: by the time a REPLY to the view-once is
+//      processed, contextInfo.quotedMessage's mediaKey is frequently stale
+//      or absent, which is what produced "media key missing" before.
+//   2. lib/vv-store — raw message remembered by stanzaId, re-downloaded.
+//   3. ctxInfo.quotedMessage copy — last resort, same mediaKey the old
+//      code relied on exclusively.
+// No reaction is sent — ghost stays silent in the chat by design.
 
-const { downloadMediaMessage, downloadContentFromMessage } = require('@itsliaaa/baileys');
-const pino = require('pino');
+const { unwrapViewOnce, downloadViewOnceMedia } = require('../../lib/vv-media');
+const { getStoredMessage }                      = require('../../lib/vv-store');
 
-const silentLogger = pino({ level: 'silent' });
+if (!global.__vvCache) global.__vvCache = new Map();
+const vvCache = global.__vvCache;
 
 module.exports = {
     name    : 'ghost',
@@ -37,91 +50,84 @@ module.exports = {
             msgContent.stickerMessage?.contextInfo      ||
             Object.values(msgContent).find(v => v && typeof v === 'object' && v.contextInfo?.quotedMessage)?.contextInfo;
 
-        if (!ctxInfo?.quotedMessage) {
+        if (!ctxInfo?.quotedMessage || !ctxInfo?.stanzaId) {
             return dm(`❌ Reply to a *view-once* message.${footer}`).catch(() => {});
         }
 
-        // ── Unwrap view-once layers ───────────────────────────────────────────
-        let tmsg = ctxInfo.quotedMessage;
-        for (let i = 0; i < 6; i++) {
-            const vo = tmsg.viewOnceMessageV2 || tmsg.viewOnceMessage || tmsg.viewOnceMessageV2Extension;
-            if (vo?.message) { tmsg = vo.message; break; }
-            const wrap = tmsg.ephemeralMessage || tmsg.documentWithCaptionMessage || tmsg.deviceSentMessage;
-            if (wrap?.message) { tmsg = wrap.message; continue; }
-            break;
-        }
-
-        const imgMsg = tmsg.imageMessage;
-        const vidMsg = tmsg.videoMessage;
-        const audMsg = tmsg.audioMessage;
-
-        if (!imgMsg && !vidMsg && !audMsg) {
-            return dm(`❌ No media found in the replied message.${footer}`).catch(() => {});
-        }
-
-        const mediaObj  = imgMsg || vidMsg || audMsg;
-        const mediaType = imgMsg ? 'imageMessage' : vidMsg ? 'videoMessage' : 'audioMessage';
-
-        if (!mediaObj?.mediaKey) {
-            return dm(
-                `❌ *Media key missing.*\n` +
-                `_The bot must receive the view-once LIVE while running with Android browser identity.\n` +
-                `Restart the bot (pairManager fix applied) then ask the sender to send again._${footer}`
-            ).catch(() => {});
-        }
-
-        // ── Build download target ─────────────────────────────────────────────
-        // remoteJid: use the chat the command was run in (most reliable for group/DM)
-        // stanzaId: the original view-once message ID
-        // participant: sender inside a group (required for group media reupload)
-        const remoteJid = msg.key.remoteJid || ctx.from;
-        const participant = ctxInfo.participant || ctxInfo.remoteJid?.includes('@s.whatsapp.net')
-            ? (ctxInfo.participant || undefined)
-            : undefined;
-
-        const target = {
-            key    : { remoteJid, id: ctxInfo.stanzaId, participant },
-            message: { [mediaType]: mediaObj },
+        const stanzaId   = ctxInfo.stanzaId;
+        const remoteJid  = msg.key.remoteJid || ctx.from;
+        const key = {
+            remoteJid,
+            id        : stanzaId,
+            ...(ctxInfo.participant ? { participant: ctxInfo.participant } : {}),
         };
 
-        console.log('[Ghost] downloading', mediaType, '| remoteJid:', remoteJid, '| stanzaId:', ctxInfo.stanzaId);
+        let type, buf, mimetype, ptt;
 
-        // ── Download — primary then stream fallback ───────────────────────────
-        let buf;
-        try {
-            buf = await downloadMediaMessage(
-                target, 'buffer', {},
-                { logger: silentLogger, reuploadRequest: m => sock.updateMediaMessage(m) }
-            );
-        } catch (e1) {
-            console.warn('[Ghost] downloadMediaMessage failed:', e1.message, '— trying stream');
-            try {
-                const stream = await downloadContentFromMessage(mediaObj, mediaType.replace('Message', ''));
-                const chunks = [];
-                for await (const chunk of stream) chunks.push(chunk);
-                buf = Buffer.concat(chunks);
-            } catch (e2) {
-                console.error('[Ghost] stream fallback failed:', e2.message);
-                await dm(`❌ *Ghost failed:* ${e2.message}${footer}`).catch(() => {});
-                return;
+        // ── Attempt 1: live-capture cache (most reliable) ─────────────────────
+        const cached = vvCache.get(stanzaId);
+        if (cached) {
+            console.log('[Ghost] cache hit for', stanzaId);
+            ({ type, buf, mimetype, ptt } = cached);
+        }
+
+        // ── Attempt 2: vv-store remembered message + re-download ─────────────
+        if (!buf) {
+            const storedMsg = getStoredMessage(sock, key);
+            if (storedMsg) {
+                const u = unwrapViewOnce(storedMsg);
+                if (u?.type && u?.media?.mediaKey) {
+                    try {
+                        buf = await downloadViewOnceMedia(sock, key, u);
+                        type = u.type;
+                        mimetype = u.media.mimetype;
+                        ptt = !!u.media.ptt;
+                        console.log('[Ghost] vv-store fallback succeeded:', type, buf.length, 'bytes');
+                    } catch (e) {
+                        console.error('[Ghost] vv-store download failed:', e?.message);
+                    }
+                }
             }
         }
 
-        if (!Buffer.isBuffer(buf) || !buf.length) {
-            await dm(`❌ *Ghost failed:* empty buffer.${footer}`).catch(() => {});
-            return;
+        // ── Attempt 3: quoted message copy (the only path the old code had) ───
+        if (!buf) {
+            const u = unwrapViewOnce(ctxInfo.quotedMessage);
+            if (u?.type && u?.media?.mediaKey) {
+                try {
+                    buf = await downloadViewOnceMedia(sock, key, u);
+                    type = u.type;
+                    mimetype = u.media.mimetype;
+                    ptt = !!u.media.ptt;
+                    console.log('[Ghost] quoted message fallback succeeded:', type);
+                } catch (e) {
+                    console.error('[Ghost] quoted download failed:', e?.message);
+                }
+            } else if (!u?.type) {
+                return dm(`❌ No media found in the replied message.${footer}`).catch(() => {});
+            }
+        }
+
+        if (!buf || !Buffer.isBuffer(buf) || !buf.length) {
+            return dm(
+                `❌ *Could not retrieve the view-once media.*\n` +
+                `_WhatsApp only sends the usable media key while the bot is watching the chat live — ` +
+                `if the view-once arrived before the bot started, or too long ago, it can no longer be fetched. ` +
+                `Try again right after the sender posts it._${footer}`
+            ).catch(() => {});
         }
 
         // ── Send to self DM ───────────────────────────────────────────────────
         try {
-            if (imgMsg) {
-                await dm({ image: buf, caption: `👻 *ɢʜᴏsᴛ — ᴠɪᴇᴡ-ᴏɴᴄᴇ ʀᴇᴠᴇᴀʟᴇᴅ*${footer}`, mimetype: mediaObj.mimetype || 'image/jpeg' });
-            } else if (vidMsg) {
-                await dm({ video: buf, caption: `👻 *ɢʜᴏsᴛ — ᴠɪᴇᴡ-ᴏɴᴄᴇ ᴠɪᴅᴇᴏ ʀᴇᴠᴇᴀʟᴇᴅ*${footer}`, mimetype: mediaObj.mimetype || 'video/mp4' });
+            if (type === 'image') {
+                await dm({ image: buf, caption: `👻 *ɢʜᴏsᴛ — ᴠɪᴇᴡ-ᴏɴᴄᴇ ʀᴇᴠᴇᴀʟᴇᴅ*${footer}`, mimetype: mimetype || 'image/jpeg' });
+            } else if (type === 'video') {
+                await dm({ video: buf, caption: `👻 *ɢʜᴏsᴛ — ᴠɪᴇᴡ-ᴏɴᴄᴇ ᴠɪᴅᴇᴏ ʀᴇᴠᴇᴀʟᴇᴅ*${footer}`, mimetype: mimetype || 'video/mp4' });
             } else {
-                await dm({ audio: buf, mimetype: mediaObj.mimetype || 'audio/ogg; codecs=opus', ptt: !!mediaObj.ptt });
+                await dm({ audio: buf, mimetype: mimetype || 'audio/ogg; codecs=opus', ptt: !!ptt });
             }
-            console.log('[Ghost] ✅ sent to self DM | type:', mediaType.replace('Message', ''), '| bytes:', buf.length);
+            vvCache.delete(stanzaId);
+            console.log('[Ghost] ✅ sent to self DM | type:', type, '| bytes:', buf.length);
         } catch (e) {
             console.error('[Ghost] send error:', e.message);
             await dm(`❌ *Ghost send failed:* ${e.message}${footer}`).catch(() => {});
