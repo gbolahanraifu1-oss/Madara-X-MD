@@ -1,3 +1,4 @@
+// language: JavaScript, file: commands/media/play.js
 'use strict';
 // commands/media/play.js
 
@@ -7,36 +8,52 @@ const { menuBox }       = require('../../lib/menuBox');
 const { field, divider, boldItalic, boxify } = require('../../utils/styleBox');
 const database          = require('../../utils/database');
 const axios             = require('axios');
+const crypto            = require('crypto');
 
-// ── Frame helpers ──────────────────────────────────────────────────────────────
-// Returns a framed string based on the session's boxstyle + autoframe setting.
-// If autoframe is OFF, commands that explicitly want a frame still use menuBox
-// (pass forceFrame = true). Plain progress pings respect the toggle.
 function frame(phone, emoji, title, lines, forceFrame = false) {
     const auto  = typeof database.getAutoFrame === 'function' && database.getAutoFrame(phone);
     const style = typeof database.getBoxStyle  === 'function' && database.getBoxStyle(phone);
 
     if (!auto && !forceFrame) {
-        // Plain text — no frame
         return `${emoji} *${title}*\n${lines.map(l => l).join('\n')}`;
     }
 
     if (style === 'stylebox') {
-        // boxify — Akatsuki / Crimson Command style
         return boxify(lines.join('\n'), `${emoji} ${title}`);
     }
 
-    // Default: menuBox
     return menuBox(emoji, title, lines);
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
+function buildEmbeddedMusic(result, mediaBuffer) {
+    const title  = result.title || 'Unknown Title';
+    const author = result.author || result.artist || result.channel || 'Unknown Artist';
+    const songId = result.videoId || result.id || crypto.createHash('md5').update(`${title}:${author}`).digest('hex');
+    const sha256 = crypto.createHash('sha256').update(mediaBuffer || title).digest('base64');
+
+    return {
+        musicContentMediaId: `music_${songId}`,
+        songId: String(songId),
+        author: String(author),
+        title: String(title),
+        artworkDirectPath: result.thumbnail || '',
+        artworkSha256: sha256,
+        artworkEncSha256: sha256,
+        artistAttribution: author,
+        countryBlocklist: '',
+        isExplicit: false,
+        artworkMediaKey: '',
+        musicSongStartTimeInMs: 0,
+        derivedContentStartTimeInMs: 0,
+        overlapDurationInMs: 0
+    };
+}
 
 module.exports = {
     name    : 'play',
     aliases : ['song', 'music', 'mp3'],
     category: 'media',
-    desc    : 'Search and download a song as MP3',
+    desc    : 'Search and download a song as MP3 with music widget',
     usage   : '.play <song name>',
 
     execute: async (sock, msg, args, ctx) => {
@@ -54,19 +71,12 @@ module.exports = {
             }, { quoted: msg });
         }
 
-        // ── Searching ──────────────────────────────────────────────────
         await sock.sendMessage(from, {
             text: frame(phone, '🔍', 'SEARCHING', [
                 field('Query', query),
             ]),
         }, { quoted: msg });
 
-        // Provider CDN links (123tokyo.xyz and similar mirrors Megan proxies
-        // to) are short-lived signed URLs — they commonly 404 by the time the
-        // download step runs even though the search itself succeeded. Re-
-        // searching gets a freshly-signed URL, so retry the whole
-        // search+download pair a couple of times before giving up, instead
-        // of failing on what's usually just an expired link.
         const MAX_ATTEMPTS = 3;
         let result, media, lastError;
 
@@ -119,8 +129,6 @@ module.exports = {
         const thumb    = result.thumbnail;
         const botName  = ctx.settings?.botName || 'MADARA X-MD';
 
-        // ── Music poster (thumbnail) ───────────────────────────────────
-        // Poster always uses full frame (forceFrame) — it's the media card
         const posterCaption = frame(phone, '🎵', 'NOW PLAYING', [
             field('Title',    title),
             field('Duration', duration),
@@ -146,15 +154,38 @@ module.exports = {
                         caption : posterCaption,
                     }, { quoted: msg });
                 }
-            } catch (_) { /* poster is optional — skip on any error */ }
+            } catch (_) {}
         }
 
-        // ── Audio ──────────────────────────────────────────────────────
+        // ── Audio + Music Widget ───────────────────────────────────────
         const safeName = title.replace(/[^\w\s\-]/g, '').trim() || 'audio';
-        await sock.sendMessage(from, {
-            audio   : media.buffer,
+        const embeddedMusic = buildEmbeddedMusic(result, media.buffer);
+
+        const audioPayload = {
+            audio: media.buffer,
             mimetype: media.mimetype || 'audio/mpeg',
             fileName: `${safeName}.mp3`,
-        }, { quoted: msg });
+            ptt: false,
+            contextInfo: {
+                // attach music metadata via context/fallback
+                musicMetadata: embeddedMusic
+            }
+        };
+
+        await sock.sendMessage(from, audioPayload, { quoted: msg });
+
+        // Also send the MusicMessage widget bubble (visual card + lyrics/metadata)
+        try {
+            await sock.sendMessage(from, {
+                musicMessage: {
+                    embeddedMusic,
+                    songUri: result.url || '',
+                    artworkUri: thumb || '',
+                    style: 1 // VINYL
+                }
+            }, { quoted: msg });
+        } catch (e) {
+            console.error('[play] music widget failed:', e.message);
+        }
     },
 };
