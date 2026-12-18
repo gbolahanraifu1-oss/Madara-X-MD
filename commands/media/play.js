@@ -61,45 +61,55 @@ module.exports = {
             ]),
         }, { quoted: msg });
 
-        let result;
-        try {
-            const body = await megan.request('/download/dlmp3', { q: query });
-            result = megan.normalizeMedia(body, 'audio');
-        } catch (e) {
-            console.error('[play] Megan failed:', e.message);
-            return sock.sendMessage(from, {
-                text: frame(phone, '❌', 'SEARCH FAILED', [
-                    field('Error', e.message),
-                ], true),
-            }, { quoted: msg });
+        // Provider CDN links (123tokyo.xyz and similar mirrors Megan proxies
+        // to) are short-lived signed URLs — they commonly 404 by the time the
+        // download step runs even though the search itself succeeded. Re-
+        // searching gets a freshly-signed URL, so retry the whole
+        // search+download pair a couple of times before giving up, instead
+        // of failing on what's usually just an expired link.
+        const MAX_ATTEMPTS = 3;
+        let result, media, lastError;
+
+        for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+            try {
+                const body = await megan.request('/download/dlmp3', { q: query });
+                result = megan.normalizeMedia(body, 'audio');
+            } catch (e) {
+                console.error(`[play] Megan failed (attempt ${attempt}/${MAX_ATTEMPTS}):`, e.message);
+                lastError = e;
+                continue;
+            }
+
+            if (!result.url) {
+                lastError = new Error('No audio URL returned.');
+                continue;
+            }
+
+            if (attempt === 1) {
+                await sock.sendMessage(from, {
+                    text: frame(phone, '⬇️', 'DOWNLOADING', [
+                        field('Title',    result.title || query),
+                        field('Duration', result.duration || '—'),
+                    ]),
+                });
+            }
+
+            try {
+                media = await downloadMedia(result.url, { kind: 'audio', timeout: 120000 });
+                lastError = null;
+                break;
+            } catch (e) {
+                console.error(`[play] download failed (attempt ${attempt}/${MAX_ATTEMPTS}):`, e.message, result.url);
+                lastError = e;
+            }
         }
 
-        if (!result.url) {
-            return sock.sendMessage(from, {
-                text: frame(phone, '❌', 'NOT FOUND', [
-                    field('Query', query),
-                    'No audio URL returned.',
-                ], true),
-            }, { quoted: msg });
-        }
-
-        // ── Downloading ────────────────────────────────────────────────
-        await sock.sendMessage(from, {
-            text: frame(phone, '⬇️', 'DOWNLOADING', [
-                field('Title',    result.title || query),
-                field('Duration', result.duration || '—'),
-            ]),
-        });
-
-        let media;
-        try {
-            media = await downloadMedia(result.url, { kind: 'audio', timeout: 120000 });
-        } catch (e) {
-            console.error('[play] download failed:', e.message);
+        if (!media) {
             return sock.sendMessage(from, {
                 text: frame(phone, '❌', 'DOWNLOAD FAILED', [
-                    field('Error', e.message),
-                    field('URL',   result.url),
+                    field('Query', query),
+                    field('Error', lastError?.message || 'Unknown error'),
+                    `Tried ${MAX_ATTEMPTS} times — the provider's link kept expiring before download. Try again in a moment.`,
                 ], true),
             }, { quoted: msg });
         }
