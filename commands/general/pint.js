@@ -15,10 +15,7 @@ const USER_AGENT = 'MADARA-MD/3.0 image-search';
 const FETCH_TIMEOUT_MS = 15_000;
 const cooldowns = new Map();
 
-function sleep(ms) {
-    return new Promise(resolve => setTimeout(resolve, ms));
-}
-
+function sleep(ms) { return new Promise(resolve => setTimeout(resolve, ms)); }
 function trimCooldowns() {
     const now = Date.now();
     for (const [key, expires] of cooldowns) if (expires <= now) cooldowns.delete(key);
@@ -43,8 +40,8 @@ async function findImages(query, limit = MAX_RESULTS) {
 
     const seen = new Set();
     return payload.data
-        .map(value => String(value || '').trim())
-        .filter(value => /^https?:\/\/[^\s]+$/i.test(value) && !seen.has(value) && seen.add(value))
+        .map(v => String(v || '').trim())
+        .filter(v => /^https?:\/\/[^\s]+$/i.test(v) && !seen.has(v) && seen.add(v))
         .slice(0, Math.max(1, Number(limit) || MAX_RESULTS))
         .map((imageUrl, index) => ({
             url: imageUrl,
@@ -95,28 +92,13 @@ function nativeFlowBizNode() {
     }];
 }
 
-function aiContextInfo() {
-    return {
-        forwardingScore: 1,
-        isForwarded: true,
-        forwardOrigin: 4, // META_AI
-        forwardedAiBotMessageInfo: { botJid: '0@bot' },
-        aiProvenance: {
-            c2PaMetadata: { createdWithGenAi: true, editedWithGenAi: true },
-            iptcMetadata: { createdWithGenAi: true, editedWithGenAi: true },
-        },
-    };
-}
-
 async function buildCard({ sock, buffer, index, total, query, title, pinterestUrl }) {
-    const { imageMessage } = await prepareWAMessageMedia(
+    const media = await prepareWAMessageMedia(
         { image: buffer },
         { upload: sock.waUploadToServer }
     );
-
-    if (imageMessage) {
-        imageMessage.imageSourceType = imageMessage.imageSourceType || 2; // AI_MODIFIED
-    }
+    const imageMessage = media?.imageMessage;
+    if (!imageMessage) throw new Error('prepareWAMessageMedia returned no imageMessage');
 
     return proto.Message.InteractiveMessage.fromObject({
         header: proto.Message.InteractiveMessage.Header.fromObject({
@@ -139,18 +121,17 @@ async function buildCard({ sock, buffer, index, total, query, title, pinterestUr
 
 async function sendCarousel({ sock, msg, from, query, cards }) {
     if (!proto?.Message?.InteractiveMessage?.CarouselMessage) {
-        throw new Error('Baileys build lacks proto.Message.InteractiveMessage.CarouselMessage');
+        throw new Error('Baileys build lacks CarouselMessage proto');
     }
 
     const interactiveMessage = proto.Message.InteractiveMessage.fromObject({
         body: { text: `📌 *${query}*\nSwipe through ${cards.length} results below.` },
         footer: { text: 'MADARA X-MD · PINTEREST-STYLE SEARCH' },
         header: { title: '✦ PINTEREST-STYLE SEARCH ✦', hasMediaAttachment: false },
-        contextInfo: aiContextInfo(),
         carouselMessage: proto.Message.InteractiveMessage.CarouselMessage.fromObject({
             cards,
             messageVersion: 1,
-            carouselCardType: 1, // HSCROLL_CARDS (use 2 for ALBUM_IMAGE)
+            carouselCardType: 1, // HSCROLL_CARDS
         }),
     });
 
@@ -163,14 +144,6 @@ async function sendCarousel({ sock, msg, from, query, cards }) {
                 senderKeyIndexes: [0],
                 senderAccountType: 0,
                 receiverAccountType: 0,
-            },
-            botMetadata: {
-                personaId: 'madara-x-md',
-                botResponseId: `resp_${Date.now()}`,
-                capabilityMetadata: {
-                    capabilities: [9, 22, 34, 44, 47, 55, 94],
-                },
-                streamPhase: 3,
             },
         },
         interactiveMessage,
@@ -195,13 +168,20 @@ async function sendFallbackImages({ sock, msg, from, query, buffers, pinterestUr
 module.exports = {
     name: 'pint',
     aliases: ['pinterest', 'pin', 'pins'],
-    description: 'Find six Pinterest-style images for a search prompt',
-    usage: '.pint Elon Musk | .pint Billie Eilish | .pint BMW',
     category: 'general',
+    desc: 'Find six Pinterest-style images for a search prompt',
+    usage: '.pint Elon Musk | .pint Billie Eilish | .pint BMW',
 
-    async execute({ sock, msg, from, sender, args, reply }) {
+    // Positional signature matches handler.js: execute(sock, msg, args, ctx)
+    async execute(sock, msg, args, ctx) {
+        const from = ctx?.from || msg?.key?.remoteJid;
+        const sender = ctx?.sender || msg?.key?.participant || from;
+        const reply = ctx?.reply
+            ? (t) => ctx.reply(t)
+            : (t) => sock.sendMessage(from, { text: t }, { quoted: msg });
+
         trimCooldowns();
-        const query = String(args?.join?.(' ') || '').trim().replace(/\s+/g, ' ');
+        const query = String(Array.isArray(args) ? args.join(' ') : (args || '')).trim().replace(/\s+/g, ' ');
         if (!query) return reply('🖼️ Usage: *.pint Elon Musk*\nSend six image results for your prompt.');
         if (query.length > 120) return reply('❌ Keep the image search prompt under 120 characters.');
 
@@ -272,12 +252,5 @@ module.exports = {
         }
     },
 
-    _private: {
-        findImages,
-        fetchImage,
-        cooldowns,
-        ctaUrl,
-        buildCard,
-        sendCarousel,
-    },
+    _private: { findImages, fetchImage, cooldowns, ctaUrl, buildCard, sendCarousel },
 };
