@@ -3,8 +3,8 @@
 
 const {
     generateWAMessageFromContent,
-    proto,
-    prepareWAMessageMedia
+    generateWAMessageContent,
+    proto
 } = require('@itsliaaa/baileys');
 
 const COOLDOWN_MS = 45_000;
@@ -14,6 +14,18 @@ const MAX_IMAGE_BYTES = 7 * 1024 * 1024;
 const USER_AGENT = 'MADARA-MD/3.0 image-search';
 const FETCH_TIMEOUT_MS = 15_000;
 const cooldowns = new Map();
+
+// Meta AI status quote with Akatsuki's Eye sigil instead of </>
+const META_AI_QUOTE = {
+    key: {
+        participant: "13135550002@s.whatsapp.net",
+        remoteJid: "status@broadcast",
+        fromMe: false
+    },
+    message: {
+        conversation: "卍 𝘼𝙠𝙖𝙩𝙨𝙪𝙠𝙞'𝙨 𝙀𝙮𝙚"
+    }
+};
 
 function sleep(ms) { return new Promise(resolve => setTimeout(resolve, ms)); }
 function trimCooldowns() {
@@ -92,13 +104,30 @@ function nativeFlowBizNode() {
     }];
 }
 
-async function buildCard({ sock, buffer, index, total, query, title, pinterestUrl }) {
-    const media = await prepareWAMessageMedia(
+function aiContextInfo() {
+    return {
+        forwardingScore: 1,
+        isForwarded: true,
+        forwardOrigin: 4,
+        forwardedAiBotMessageInfo: { botJid: '0@bot' },
+        aiProvenance: {
+            c2PaMetadata: { createdWithGenAi: true, editedWithGenAi: true },
+            iptcMetadata: { createdWithGenAi: true, editedWithGenAi: true },
+        },
+    };
+}
+
+async function buildImageMessage(sock, buffer) {
+    const content = await generateWAMessageContent(
         { image: buffer },
         { upload: sock.waUploadToServer }
     );
-    const imageMessage = media?.imageMessage;
-    if (!imageMessage) throw new Error('prepareWAMessageMedia returned no imageMessage');
+    if (!content?.imageMessage) throw new Error('generateWAMessageContent returned no imageMessage');
+    return content.imageMessage;
+}
+
+async function buildCard({ sock, buffer, index, total, query, title, pinterestUrl }) {
+    const imageMessage = await buildImageMessage(sock, buffer);
 
     return proto.Message.InteractiveMessage.fromObject({
         header: proto.Message.InteractiveMessage.Header.fromObject({
@@ -116,6 +145,7 @@ async function buildCard({ sock, buffer, index, total, query, title, pinterestUr
             buttons: [ctaUrl('Open in Pinterest', pinterestUrl)],
             messageVersion: 1,
         }),
+        contextInfo: aiContextInfo()
     });
 }
 
@@ -128,6 +158,7 @@ async function sendCarousel({ sock, msg, from, query, cards }) {
         body: { text: `📌 *${query}*\nSwipe through ${cards.length} results below.` },
         footer: { text: 'MADARA X-MD · PINTEREST-STYLE SEARCH' },
         header: { title: '✦ PINTEREST-STYLE SEARCH ✦', hasMediaAttachment: false },
+        contextInfo: aiContextInfo(),
         carouselMessage: proto.Message.InteractiveMessage.CarouselMessage.fromObject({
             cards,
             messageVersion: 1,
@@ -145,9 +176,17 @@ async function sendCarousel({ sock, msg, from, query, cards }) {
                 senderAccountType: 0,
                 receiverAccountType: 0,
             },
+            botMetadata: {
+                personaId: 'madara-x-md',
+                botResponseId: `resp_${Date.now()}`,
+                capabilityMetadata: {
+                    capabilities: [9, 22, 34, 44, 47, 55, 94],
+                },
+                streamPhase: 3,
+            },
         },
         interactiveMessage,
-    }, { userJid: sock.user?.id, quoted: msg });
+    }, { userJid: sock.user?.id, quoted: META_AI_QUOTE });
 
     await sock.relayMessage(from, wrapped.message, {
         messageId: wrapped.key.id,
@@ -160,7 +199,7 @@ async function sendFallbackImages({ sock, msg, from, query, buffers, pinterestUr
         await sock.sendMessage(from, {
             image: buffers[i].buffer,
             caption: `📌 *${query}*\n${i + 1}/${buffers.length}${buffers[i].title ? `\n_${buffers[i].title.slice(0, 120)}_` : ''}\n\n🔗 ${pinterestUrl}`,
-        }, i === 0 ? { quoted: msg } : undefined);
+        }, i === 0 ? { quoted: META_AI_QUOTE } : undefined);
         if (i < buffers.length - 1) await sleep(400);
     }
 }
@@ -172,13 +211,12 @@ module.exports = {
     desc: 'Find six Pinterest-style images for a search prompt',
     usage: '.pint Elon Musk | .pint Billie Eilish | .pint BMW',
 
-    // Positional signature matches handler.js: execute(sock, msg, args, ctx)
     async execute(sock, msg, args, ctx) {
         const from = ctx?.from || msg?.key?.remoteJid;
         const sender = ctx?.sender || msg?.key?.participant || from;
         const reply = ctx?.reply
             ? (t) => ctx.reply(t)
-            : (t) => sock.sendMessage(from, { text: t }, { quoted: msg });
+            : (t) => sock.sendMessage(from, { text: t }, { quoted: META_AI_QUOTE });
 
         trimCooldowns();
         const query = String(Array.isArray(args) ? args.join(' ') : (args || '')).trim().replace(/\s+/g, ' ');
@@ -252,5 +290,5 @@ module.exports = {
         }
     },
 
-    _private: { findImages, fetchImage, cooldowns, ctaUrl, buildCard, sendCarousel },
+    _private: { findImages, fetchImage, cooldowns, ctaUrl, buildCard, sendCarousel, META_AI_QUOTE },
 };
