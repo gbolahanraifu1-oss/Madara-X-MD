@@ -3,6 +3,10 @@
 
 const fs   = require('fs');
 const path = require('path');
+const {
+    generateWAMessageFromContent,
+    proto
+} = require('@itsliaaa/baileys');
 
 const D = path.resolve('./cache/debug_msg');
 const M = 125;
@@ -94,58 +98,53 @@ function find(key) {
     return null;
 }
 
-function buildCodeBlock(title, codeText) {
-    const safeTitle = String(title || "卍 Akatsuki'sEye crashbymadara").slice(0, 80);
-    return {
-        interactiveMessage: {
-            header: {
-                title: safeTitle,
-                hasMediaAttachment: false
-            },
-            body: { text: ' ' },
-            nativeFlowMessage: {
-                buttons: [{
+function buildCodeBlockInteractive(title, codeText) {
+    return proto.Message.InteractiveMessage.fromObject({
+        header: proto.Message.InteractiveMessage.Header.fromObject({
+            title: String(title || "卍 Madara Debug").slice(0, 80),
+            hasMediaAttachment: false,
+        }),
+        body: proto.Message.InteractiveMessage.Body.fromObject({
+            text: ' ',
+        }),
+        nativeFlowMessage: proto.Message.InteractiveMessage.NativeFlowMessage.fromObject({
+            buttons: [
+                {
                     name: 'code_block',
                     buttonParamsJson: JSON.stringify({
                         display_text: 'View code',
-                        code: String(codeText || '')
-                    })
-                }]
-            }
-        }
-    };
+                        code: String(codeText || ''),
+                    }),
+                },
+            ],
+            messageVersion: 3,
+        }),
+        contextInfo: {
+            forwardingScore: 1,
+            isForwarded: true,
+            forwardOrigin: 4,
+            forwardedAiBotMessageInfo: { botJid: '0@bot' },
+            aiProvenance: {
+                c2PaMetadata: { createdWithGenAi: true, editedWithGenAi: true },
+                iptcMetadata: { createdWithGenAi: true, editedWithGenAi: true },
+            },
+        },
+    });
 }
 
-function buildCodeBlockPayload(title, codeText) {
-    const safeTitle = String(title || "卍 Akatsuki'sEye crashbymadara").slice(0, 80);
-    return {
-        interactiveMessage: {
-            header: {
-                title: safeTitle,
-                hasMediaAttachment: false
-            },
-            body: { text: ' ' },
-            nativeFlowMessage: {
-                buttons: [{
-                    name: 'code_block',
-                    buttonParamsJson: JSON.stringify({
-                        display_text: 'View code',
-                        code: String(codeText || '')
-                    })
-                }]
-            },
-            contextInfo: {
-                forwardingScore: 1,
-                isForwarded: true,
-                forwardOrigin: 4, // META_AI
-                forwardedAiBotMessageInfo: { botJid: '0@bot' },
-                aiProvenance: {
-                    c2PaMetadata: { createdWithGenAi: true, editedWithGenAi: true },
-                    iptcMetadata: { createdWithGenAi: true, editedWithGenAi: true }
-                }
-            }
-        }
-    };
+function codeBlockNodes() {
+    return [{
+        tag: 'biz',
+        attrs: {},
+        content: [{
+            tag: 'interactive',
+            attrs: { type: 'native_flow', v: '1' },
+            content: [{
+                tag: 'native_flow',
+                attrs: { v: '9', name: 'mixed' },
+            }],
+        }],
+    }];
 }
 
 module.exports = {
@@ -209,35 +208,30 @@ module.exports = {
             message: data.message || null
         }, null, 2);
 
-        const codePayload = buildCodeBlockPayload(
-            `Debug Message · ${summary.messageId.slice(0, 24)}`,
-            codeText
-        );
-
+        // 1. Send native code block
         try {
-            const wrapped = require('@itsliaaa/baileys').generateWAMessageFromContent(
+            const interactiveMessage = buildCodeBlockInteractive(
+                `Debug · ${summary.messageId.slice(0, 24)}`,
+                codeText
+            );
+
+            const wrapped = generateWAMessageFromContent(
                 chat,
-                codePayload,
+                { interactiveMessage },
                 { userJid: sock.user?.id, quoted: msg }
             );
+
             await sock.relayMessage(chat, wrapped.message, {
                 messageId: wrapped.key.id,
-                additionalNodes: [{
-                    tag: 'biz',
-                    attrs: {},
-                    content: [{
-                        tag: 'interactive',
-                        attrs: { type: 'native_flow', v: '1' },
-                        content: [{ tag: 'native_flow', attrs: { v: '9', name: 'mixed' } }]
-                    }]
-                }]
+                additionalNodes: codeBlockNodes(),
             });
         } catch (e) {
             console.error('[debugmsg:codeblock]', e.message);
             await reply(`❌ Could not render code block: ${e.message}${footer}`);
         }
 
-        if (args?.[1] === 'full' || summary.bizNodesCount > 0) {
+        // 2. Always send JSON file (or when full/extra arg passed)
+        if (args?.[1] === 'full' || true) {
             try {
                 const tmp = path.join(D, `dump_${summary.messageId.replace(/[^\w.-]/g, '_')}.json`);
                 fs.writeFileSync(tmp, JSON.stringify(data, null, 2));
@@ -249,7 +243,8 @@ module.exports = {
                 }, { quoted: msg });
                 try { fs.unlinkSync(tmp); } catch {}
             } catch (e) {
-                reply(`❌ Could not send JSON file: ${e.message}${footer}`);
+                console.error('[debugmsg:file]', e.message);
+                await reply(`❌ Could not send JSON file: ${e.message}${footer}`);
             }
         }
     }
