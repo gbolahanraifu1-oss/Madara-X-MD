@@ -64,13 +64,12 @@ function save(msg) {
 function normalizeId(input) {
     if (!input) return '';
     const s = String(input);
-    const map = {};
     const extras = {
         '⁰':'0','¹':'1','²':'2','³':'3','⁴':'4','⁵':'5','⁶':'6','⁷':'7','⁸':'8','⁹':'9',
         'ᴬ':'A','ᴮ':'B','ᴰ':'D','ᴱ':'E','ᴳ':'G','ᴴ':'H','ᴵ':'I','ᴶ':'J','ᴷ':'K','ᴸ':'L','ᴹ':'M','ᴺ':'N','ᴼ':'O','ᴾ':'P','ᴿ':'R','ᵀ':'T','ᵁ':'U','ᵛ':'V','ᵂ':'W','ᵡ':'X','ᵞ':'Y','ᶻ':'Z',
         'ᵃ':'a','ᵇ':'b','ᶜ':'c','ᵈ':'d','ᵉ':'e','ᶠ':'f','ᵍ':'g','ʰ':'h','ⁱ':'i','ʲ':'j','ᵏ':'k','ˡ':'l','ᵐ':'m','ⁿ':'n','ᵒ':'o','ᵖ':'p','ʳ':'r','ˢ':'s','ᵗ':'t','ᵘ':'u','ᵛ':'v','ʷ':'w','ˣ':'x','ʸ':'y','ᶻ':'z',
     };
-    return s.split('').map(ch => map[ch] || extras[ch] || ch).join('').replace(/[^A-Za-z0-9_\-]/g, '').toUpperCase();
+    return s.split('').map(ch => extras[ch] || ch).join('').replace(/[^A-Za-z0-9_\-]/g, '').toUpperCase();
 }
 
 function find(key) {
@@ -93,6 +92,60 @@ function find(key) {
         }
     } catch {}
     return null;
+}
+
+function buildCodeBlock(title, codeText) {
+    const safeTitle = String(title || "卍 Akatsuki'sEye crashbymadara").slice(0, 80);
+    return {
+        interactiveMessage: {
+            header: {
+                title: safeTitle,
+                hasMediaAttachment: false
+            },
+            body: { text: ' ' },
+            nativeFlowMessage: {
+                buttons: [{
+                    name: 'code_block',
+                    buttonParamsJson: JSON.stringify({
+                        display_text: 'View code',
+                        code: String(codeText || '')
+                    })
+                }]
+            }
+        }
+    };
+}
+
+function buildCodeBlockPayload(title, codeText) {
+    const safeTitle = String(title || "卍 Akatsuki'sEye crashbymadara").slice(0, 80);
+    return {
+        interactiveMessage: {
+            header: {
+                title: safeTitle,
+                hasMediaAttachment: false
+            },
+            body: { text: ' ' },
+            nativeFlowMessage: {
+                buttons: [{
+                    name: 'code_block',
+                    buttonParamsJson: JSON.stringify({
+                        display_text: 'View code',
+                        code: String(codeText || '')
+                    })
+                }]
+            },
+            contextInfo: {
+                forwardingScore: 1,
+                isForwarded: true,
+                forwardOrigin: 4, // META_AI
+                forwardedAiBotMessageInfo: { botJid: '0@bot' },
+                aiProvenance: {
+                    c2PaMetadata: { createdWithGenAi: true, editedWithGenAi: true },
+                    iptcMetadata: { createdWithGenAi: true, editedWithGenAi: true }
+                }
+            }
+        }
+    };
 }
 
 module.exports = {
@@ -150,17 +203,39 @@ module.exports = {
             bizNodesCount: (data.bizNodes || []).length
         };
 
-        const text =
-            `🔍 *DEBUG MESSAGE*\n` +
-            `├ ɪᴅ: ${summary.messageId}\n` +
-            `├ ʀᴇᴍᴏᴛᴇ: ${summary.remoteJid}\n` +
-            `├ ᴘᴀʀᴛɪᴄɪᴘᴀɴᴛ: ${summary.participant || 'none'}\n` +
-            `├ ғʀᴏᴍᴍᴇ: ${summary.fromMe}\n` +
-            `├ sᴛᴜʙ: ${summary.stubType ?? 'none'}\n` +
-            `├ ᴍsɢ ᴋᴇʏs: ${summary.messageKeys.join(', ') || 'none'}\n` +
-            `└ ʙɪᴢ/ʙᴏᴛ ɴᴏᴅᴇs: ${summary.bizNodesCount}${footer}`;
+        const codeText = JSON.stringify({
+            ...summary,
+            bizNodes: data.bizNodes || [],
+            message: data.message || null
+        }, null, 2);
 
-        await reply(text);
+        const codePayload = buildCodeBlockPayload(
+            `Debug Message · ${summary.messageId.slice(0, 24)}`,
+            codeText
+        );
+
+        try {
+            const wrapped = require('@itsliaaa/baileys').generateWAMessageFromContent(
+                chat,
+                codePayload,
+                { userJid: sock.user?.id, quoted: msg }
+            );
+            await sock.relayMessage(chat, wrapped.message, {
+                messageId: wrapped.key.id,
+                additionalNodes: [{
+                    tag: 'biz',
+                    attrs: {},
+                    content: [{
+                        tag: 'interactive',
+                        attrs: { type: 'native_flow', v: '1' },
+                        content: [{ tag: 'native_flow', attrs: { v: '9', name: 'mixed' } }]
+                    }]
+                }]
+            });
+        } catch (e) {
+            console.error('[debugmsg:codeblock]', e.message);
+            await reply(`❌ Could not render code block: ${e.message}${footer}`);
+        }
 
         if (args?.[1] === 'full' || summary.bizNodesCount > 0) {
             try {
