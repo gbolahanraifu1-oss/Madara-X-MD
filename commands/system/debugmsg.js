@@ -7,9 +7,7 @@ const path = require('path');
 const D = path.resolve('./cache/debug_msg');
 const M = 125;
 
-function ensureDir() {
-    fs.mkdirSync(D, { recursive: true });
-}
+function ensureDir() { fs.mkdirSync(D, { recursive: true }); }
 
 function cleanup() {
     ensureDir();
@@ -63,10 +61,23 @@ function save(msg) {
     } catch {}
 }
 
+function normalizeId(input) {
+    if (!input) return '';
+    const s = String(input);
+    const map = {};
+    const extras = {
+        '⁰':'0','¹':'1','²':'2','³':'3','⁴':'4','⁵':'5','⁶':'6','⁷':'7','⁸':'8','⁹':'9',
+        'ᴬ':'A','ᴮ':'B','ᴰ':'D','ᴱ':'E','ᴳ':'G','ᴴ':'H','ᴵ':'I','ᴶ':'J','ᴷ':'K','ᴸ':'L','ᴹ':'M','ᴺ':'N','ᴼ':'O','ᴾ':'P','ᴿ':'R','ᵀ':'T','ᵁ':'U','ᵛ':'V','ᵂ':'W','ᵡ':'X','ᵞ':'Y','ᶻ':'Z',
+        'ᵃ':'a','ᵇ':'b','ᶜ':'c','ᵈ':'d','ᵉ':'e','ᶠ':'f','ᵍ':'g','ʰ':'h','ⁱ':'i','ʲ':'j','ᵏ':'k','ˡ':'l','ᵐ':'m','ⁿ':'n','ᵒ':'o','ᵖ':'p','ʳ':'r','ˢ':'s','ᵗ':'t','ᵘ':'u','ᵛ':'v','ʷ':'w','ˣ':'x','ʸ':'y','ᶻ':'z',
+    };
+    return s.split('').map(ch => map[ch] || extras[ch] || ch).join('').replace(/[^A-Za-z0-9_\-]/g, '').toUpperCase();
+}
+
 function find(key) {
     if (!key) return null;
-    const id = typeof key === 'string' ? key : (key.id || key.stanzaId);
-    if (!id) return null;
+    const rawId = typeof key === 'string' ? key : (key.id || key.stanzaId);
+    if (!rawId) return null;
+    const id = normalizeId(rawId);
     try {
         ensureDir();
         const files = fs.readdirSync(D).filter(x => x.endsWith('.json')).sort().reverse();
@@ -74,7 +85,10 @@ function find(key) {
             try {
                 const data = JSON.parse(fs.readFileSync(path.join(D, file), 'utf8'));
                 const k = data.key || {};
-                if (data.messageId === id || k.id === id || k.stanzaId === id) return data;
+                const candidates = [data.messageId, k.id, k.stanzaId].filter(Boolean);
+                if (candidates.some(c => normalizeId(c) === id || normalizeId(c).includes(id) || id.includes(normalizeId(c)))) {
+                    return data;
+                }
             } catch {}
         }
     } catch {}
@@ -87,7 +101,7 @@ module.exports = {
     category : 'system',
     desc     : '🔍 Dump or inspect captured message JSON + biz/bot nodes',
     usage    : '.debugmsg (reply to message or pass message ID)',
-    ownerOnly: false,
+    ownerOnly: true,
 
     save,
     find,
@@ -102,7 +116,6 @@ module.exports = {
         const chat = ctx.from || msg.key.remoteJid;
         let targetId = args?.[0] || null;
 
-        // If replying to a message, grab its stanzaId
         const msgContent = msg.message || {};
         const ctxInfo =
             msgContent.extendedTextMessage?.contextInfo ||
@@ -149,7 +162,6 @@ module.exports = {
 
         await reply(text);
 
-        // If user passed "full" or biz nodes exist, send the JSON file
         if (args?.[1] === 'full' || summary.bizNodesCount > 0) {
             try {
                 const tmp = path.join(D, `dump_${summary.messageId.replace(/[^\w.-]/g, '_')}.json`);
