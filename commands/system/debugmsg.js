@@ -154,7 +154,7 @@ module.exports = {
     category : 'system',
     desc     : '🔍 Dump or inspect captured message JSON + biz/bot nodes',
     usage    : '.debugmsg (reply to message or pass message ID)',
-    ownerOnly: true,
+    ownerOnly: false,
 
     save,
     find,
