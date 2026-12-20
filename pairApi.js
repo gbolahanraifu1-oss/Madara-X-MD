@@ -176,15 +176,23 @@ async function handleRequest(req, res) {
             res.end(JSON.stringify({ error: 'A pairing request is already running for this number.', phone }));
             return;
         }
+        // No block on an existing session, live or stale — a request for a
+        // code is always honored by force-clearing whatever is there first.
+        // Users have falsely reported "no session" when one was actually
+        // live, so refusing based on connection state just gets argued
+        // around; force-new on every request sidesteps that entirely.
         const currentSession = activeSessions.get(phone);
-        if (currentSession?.connected || currentSession?.registered || currentSession?.sock?.user?.id || hasRegisteredCredentials(phone)) {
-            res.writeHead(409);
-            res.end(JSON.stringify({ error: 'This number already has a linked WhatsApp session. Use /warm to reconnect; unlink it explicitly before pairing again.', phone, connected: Boolean(currentSession?.connected) }));
-            return;
-        }
+        const hasExistingSession = Boolean(
+            currentSession?.connected || currentSession?.registered ||
+            currentSession?.sock?.user?.id || hasRegisteredCredentials(phone)
+        );
 
-        console.log(`[WebPair] 📲 Pair requested for +${phone} (mode: ${mode}${rawTheme ? `, theme: ${rawTheme}` : ''})`);
+        console.log(`[WebPair] 📲 Pair requested for +${phone} (mode: ${mode}${rawTheme ? `, theme: ${rawTheme}` : ''}${hasExistingSession ? ', forcing new session' : ''})`);
         const started = Date.now();
+
+        if (hasExistingSession && typeof _clearSession === 'function') {
+            try { await _clearSession(phone); } catch (e) { console.error(`[WebPair] Session clear failed for +${phone}:`, e.message); }
+        }
 
         if (rawTheme) {
             sessionTheme.setPreselected(phone, rawTheme);
@@ -201,7 +209,12 @@ async function handleRequest(req, res) {
         }, 70_000);
 
         try {
-            const sockPromise = _warming.has(phone) ? _warming.get(phone) : _getOrCreateSock(phone, false);
+            // A pre-warmed socket (if any) was built on auth state that may
+            // have just been deleted by the clear above — never reuse it
+            // once we've force-cleared; always build fresh in that case.
+            const sockPromise = (!hasExistingSession && _warming.has(phone))
+                ? _warming.get(phone)
+                : _getOrCreateSock(phone, hasExistingSession);
             _warming.delete(phone);
 
             _pending.set(phone, true);
