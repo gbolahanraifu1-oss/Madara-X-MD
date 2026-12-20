@@ -122,7 +122,7 @@ async function getMadaraAIReply(prompt, memKey, options) {
     const memoryText = renderMemoryContext(options.memoryContext);
     const enrichedPrompt = [
         memoryText ? 'Use this private chat context. Do not invent facts:\n' + memoryText : '',
-        '[Stay as Madara Uchiha. Creator of this bot: 𝙼𝙰𝙳𝙰𝚁𝙰𝐃𝐄𝐕. Never claim ChatGPT.]',
+        '[Stay as Madara Uchiha. Creator of this bot: 𝙼𝙰𝙳𝙰𝚁𝙰𝙳𝙴𝚅. Never claim ChatGPT.]',
         userText,
     ].filter(Boolean).join('\n\n');
 
@@ -192,22 +192,42 @@ async function runSafeCmd(sock, msg, ctx, cmdName) {
     }
 }
 
-// ── A2UI Madara reply card with raw-text fallback ───────────────────────
-function buildMadaraSections(promptText, replyText) {
+// ── Pure v1 A2UI Madara card (Card + Text + Row + Divider + Callout only) ──
+function buildMadaraV1Sections(promptText, replyText) {
     if (!a2ui || typeof a2ui.buildSurface !== 'function') return null;
-    const safePrompt = String(promptText || '').slice(0, 120);
-    const safeReply = String(replyText || '').slice(0, 1200);
+
+    const safePrompt = String(promptText || '').trim().slice(0, 160);
+    const safeReply  = String(replyText || '').trim().slice(0, 1200);
+
+    const children = ['title', 'div'];
+    const comps = [
+        { id: 'root', component: 'Card', child: 'main' },
+        { id: 'main', component: 'Column', children },
+
+        { id: 'title', component: 'Text', text: '卍 MADARA UCHIHA', variant: 'h2' },
+        { id: 'div', component: 'Divider', axis: 'horizontal' }
+    ];
+
+    if (safePrompt) {
+        children.push('q_row');
+        comps.push(
+            { id: 'q_row', component: 'Row', justify: 'spaceBetween', children: ['q_k', 'q_v'] },
+            { id: 'q_k', component: 'Text', text: 'Prompt' },
+            { id: 'q_v', component: 'Text', text: safePrompt }
+        );
+    }
+
+    children.push('reply');
+    comps.push({ id: 'reply', component: 'Text', text: safeReply });
+
+    children.push('callout');
+    comps.push({ id: 'callout', component: 'Callout', text: 'Uchiha · MADARA X-MD', tone: 'neutral' });
 
     return [
         a2ui.buildSurface({
             name: 'Madara Uchiha',
-            content: [
-                { id: 'root', component: 'Column', children: ['head', 'quote', 'reply', 'foot'] },
-                { id: 'head', component: 'Header', title: 'MADARA UCHIHA', subtitle: '𝙼𝙰𝙳𝙰𝚁𝙰𝐃𝙴𝐕 · Uchiha' },
-                { id: 'quote', component: 'Callout', text: safePrompt ? `“${safePrompt}”` : '—', tone: 'neutral' },
-                { id: 'reply', component: 'Text', text: safeReply, variant: 'body' },
-                { id: 'foot', component: 'Footer', text: '卍 Sharingan · MADARA X-MD' }
-            ],
+            catalog: 1,
+            content: comps,
             fallback: safeReply
         })
     ];
@@ -218,11 +238,11 @@ async function sendMadaraCard(sock, msg, ctx, replyText, promptText) {
     if (!clean) return;
 
     const from = ctx.from || msg.key.remoteJid;
-    const sections = buildMadaraSections(promptText, clean);
+    const sections = buildMadaraV1Sections(promptText, clean);
 
     if (sections && a2ui && typeof a2ui.sendA2UI === 'function') {
         try {
-            const sent = await a2ui.sendA2UI(sock, from, sections);
+            const sent = await a2ui.sendA2UI(sock, from, sections, { quoted: msg });
             if (sent) return;
         } catch (e) {
             console.error('[madara:a2ui]', e.message);
@@ -414,7 +434,7 @@ module.exports = {
             return plainReply('Speak, or send an image with a question.');
         }
 
-        await sock.sendMessage(from, { react: { text: '🫀', key: msg.key } }).catch(() => {});
+        await sock.sendMessage(from, { react: { text: '👹', key: msg.key } }).catch(() => {});
 
         const userPrompt = input || (attachment && attachment.type === 'video'
             ? 'Describe what is in this video.'
@@ -425,7 +445,7 @@ module.exports = {
             aiReply = finalizeReply(await askMultimodal({
                 key: 'madara:' + madaraStoreKey(sock, chatKey),
                 system: MADARA_IDENTITY + ' You can inspect attached images. Only state what is visible.',
-                user: '[Madara Uchiha. Creator of bot: 𝙼𝙰𝙳𝙰𝚁𝙰𝐃𝙴𝚅.]\n\n' + userPrompt,
+                user: '[Madara Uchiha. Creator of bot: 𝙼𝙰𝙳𝙰𝚁𝙰𝙳𝙴𝚅.]\n\n' + userPrompt,
                 media: attachment.media,
                 remember: true,
                 compact: true,
