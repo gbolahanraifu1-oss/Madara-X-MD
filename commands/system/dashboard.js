@@ -27,13 +27,9 @@ module.exports = {
         catalog: 1,
         content: [
           { id: 'root', component: 'Card', child: 'main' },
-          { id: 'main', component: 'Column', children: ['title', 'sub', 'div', 'rows', 'prog', 'callout'] },
+          { id: 'main', component: 'Column', children: ['title', 'div', 'r1', 'r2', 'r3', 'r4', 'prog', 'callout'] },
           { id: 'title', component: 'Text', text: 'MADARA X-MD Dashboard', variant: 'h2' },
-          { id: 'sub', component: 'Text', text: 'System Overview', variant: 'subtitle' },
           { id: 'div', component: 'Divider', axis: 'horizontal' },
-          {
-            id: 'rows', component: 'Column', children: ['r1', 'r2', 'r3', 'r4', 'r5']
-          },
           { id: 'r1', component: 'Row', justify: 'spaceBetween', children: ['u1', 'v1'] },
           { id: 'u1', component: 'Text', text: 'Uptime' },
           { id: 'v1', component: 'Text', text: `${h}h ${m}m ${s}s` },
@@ -46,9 +42,6 @@ module.exports = {
           { id: 'r4', component: 'Row', justify: 'spaceBetween', children: ['u4', 'v4'] },
           { id: 'u4', component: 'Text', text: 'Load' },
           { id: 'v4', component: 'Text', text: `${load}` },
-          { id: 'r5', component: 'Row', justify: 'spaceBetween', children: ['u5', 'v5'] },
-          { id: 'u5', component: 'Text', text: 'Node' },
-          { id: 'v5', component: 'Text', text: process.version },
           { id: 'prog', component: 'ProgressBar', label: 'Heap usage', value: heapPct, max: 100 },
           { id: 'callout', component: 'Callout', text: 'All systems online', tone: 'positive' }
         ],
