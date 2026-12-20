@@ -12,6 +12,10 @@ const D = path.resolve('./cache/debug_msg');
 const M = 125;
 const attachedSocks = new WeakSet();
 
+// ── Dedupe memory so double-saves don't flood the 125-slot cache ──
+const savedIds = new Set();
+const MAX_SAVED_IDS = 2000;
+
 function ensureDir() { fs.mkdirSync(D, { recursive: true }); }
 
 function cleanup() {
@@ -28,7 +32,7 @@ function extractBiz(obj) {
         if (!v || typeof v !== 'object') return;
         for (const [k, x] of Object.entries(v)) {
             const q = p ? `${p}.${k}` : k;
-            if (/biz|business|native.?flow|bot|interactive|call|stub/i.test(k)) {
+            if (/biz|business|native.?flow|bot|interactive|call|stub|protocol/i.test(k)) {
                 out.push({ path: q, key: k, value: x });
             }
             if (x && typeof x === 'object') walk(x, q);
@@ -50,6 +54,20 @@ function save(msg) {
     if (!msg) return;
     try {
         const id = msg.key?.id || 'unknown';
+
+        // ── Dedupe: same message ID saved once only ──
+        if (id !== 'unknown') {
+            if (savedIds.has(id)) return;
+            savedIds.add(id);
+            if (savedIds.size > MAX_SAVED_IDS) {
+                savedIds.delete(savedIds.values().next().value);
+            }
+        }
+
+        // ── Skip protocolMessage-only echo frames so they don't eat the cache ──
+        const keys = Object.keys(msg.message || {});
+        if (keys.length === 1 && keys[0] === 'protocolMessage') return;
+
         const t  = Date.now();
         const data = {
             ...msg,
@@ -75,6 +93,12 @@ function saveCall(call) {
     if (!call) return;
     try {
         const id = call.id || `call_${Date.now()}`;
+        if (savedIds.has(id)) return;
+        savedIds.add(id);
+        if (savedIds.size > MAX_SAVED_IDS) {
+            savedIds.delete(savedIds.values().next().value);
+        }
+
         const data = {
             capturedAt: new Date().toISOString(),
             messageId: id,
@@ -126,23 +150,14 @@ function attach(sock) {
     if (attachedSocks.has(sock)) return;
     attachedSocks.add(sock);
 
-    // Capture Baileys call events (call offers, call-logs, bcall, malformed call stanzas)
+    // Capture ONLY Baileys call events (call offers / call-logs / bcall / malformed call stanzas)
+    // Upsert capture is handled by handler.js debugMsgSave(msg)
     sock.ev.on('call', (calls) => {
         try {
             const arr = Array.isArray(calls) ? calls : [calls];
             for (const c of arr) saveCall(c);
         } catch (e) {
             console.error('[debugmsg:call]', e.message);
-        }
-    });
-
-    // Capture every upsert (notify + append) even if handler later drops it
-    sock.ev.on('messages.upsert', (upsert) => {
-        try {
-            if (!upsert || !Array.isArray(upsert.messages)) return;
-            for (const m of upsert.messages) save(m);
-        } catch (e) {
-            console.error('[debugmsg:upsert]', e.message);
         }
     });
 }
