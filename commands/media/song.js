@@ -1,10 +1,14 @@
+// language: JavaScript, file: commands/media/song.js
+'use strict';
+const play = require('./play');
+
 module.exports = {
     name: 'song',
-    aliases: ['dlsong', 'getsong', 'musicdl'],
+    aliases: ['audio', 'track','getsong'],
     category: 'media',
-    desc: 'Search and download song (alias for play)',
-    usage: '†song [song name]',
+    desc: 'Alias for .play',
+    usage: '.song <name>',
     async execute(sock, msg, args, ctx) {
-        return require('./play').execute(sock, msg, args, ctx);
+        return play.execute(sock, msg, args, ctx);
     }
 };
