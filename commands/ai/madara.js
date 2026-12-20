@@ -1,8 +1,12 @@
+// language: JavaScript, file: commands/ai/madara.js
 'use strict';
 
 const { ask: smartAsk, askMultimodal, getLastAIError } = require('../../utils/smartAI');
 const { extractMadaraMedia } = require('../../utils/madaraMedia');
 const db = require('../../lib/db');
+
+let a2ui = null;
+try { a2ui = require('../../lib/a2ui'); } catch (_) {}
 
 const SAFE_CMDS = new Set([
     'ping', 'alive', 'uptime', 'uptime2', 'menu', 'help',
@@ -118,7 +122,7 @@ async function getMadaraAIReply(prompt, memKey, options) {
     const memoryText = renderMemoryContext(options.memoryContext);
     const enrichedPrompt = [
         memoryText ? 'Use this private chat context. Do not invent facts:\n' + memoryText : '',
-        '[Stay as Madara Uchiha. Creator of this bot: 𝙼𝙰𝙳𝙰𝚁𝙰𝙳𝙴𝚅. Never claim ChatGPT.]',
+        '[Stay as Madara Uchiha. Creator of this bot: 𝙼𝙰𝙳𝙰𝚁𝙰𝐃𝐄𝐕. Never claim ChatGPT.]',
         userText,
     ].filter(Boolean).join('\n\n');
 
@@ -188,6 +192,52 @@ async function runSafeCmd(sock, msg, ctx, cmdName) {
     }
 }
 
+// ── A2UI Madara reply card with raw-text fallback ───────────────────────
+function buildMadaraSections(promptText, replyText) {
+    if (!a2ui || typeof a2ui.buildSurface !== 'function') return null;
+    const safePrompt = String(promptText || '').slice(0, 120);
+    const safeReply = String(replyText || '').slice(0, 1200);
+
+    return [
+        a2ui.buildSurface({
+            name: 'Madara Uchiha',
+            content: [
+                { id: 'root', component: 'Column', children: ['head', 'quote', 'reply', 'foot'] },
+                { id: 'head', component: 'Header', title: 'MADARA UCHIHA', subtitle: '𝙼𝙰𝙳𝙰𝚁𝙰𝐃𝙴𝐕 · Uchiha' },
+                { id: 'quote', component: 'Callout', text: safePrompt ? `“${safePrompt}”` : '—', tone: 'neutral' },
+                { id: 'reply', component: 'Text', text: safeReply, variant: 'body' },
+                { id: 'foot', component: 'Footer', text: '卍 Sharingan · MADARA X-MD' }
+            ],
+            fallback: safeReply
+        })
+    ];
+}
+
+async function sendMadaraCard(sock, msg, ctx, replyText, promptText) {
+    const clean = String(replyText || '').trim();
+    if (!clean) return;
+
+    const from = ctx.from || msg.key.remoteJid;
+    const sections = buildMadaraSections(promptText, clean);
+
+    if (sections && a2ui && typeof a2ui.sendA2UI === 'function') {
+        try {
+            const sent = await a2ui.sendA2UI(sock, from, sections);
+            if (sent) return;
+        } catch (e) {
+            console.error('[madara:a2ui]', e.message);
+        }
+    }
+
+    try {
+        if (ctx && typeof ctx.reply === 'function') {
+            await ctx.reply(clean, { raw: true });
+        } else {
+            await sock.sendMessage(from, { text: clean }, { quoted: msg });
+        }
+    } catch {}
+}
+
 async function handleMadaraAuto(sock, msg, ctx) {
     const chatKey = ctx.isGroup ? ctx.from : ctx.sender;
     if (!isMadaraOn(sock, chatKey)) return false;
@@ -242,11 +292,7 @@ async function handleMadaraAuto(sock, msg, ctx) {
         return true;
     }
 
-    try {
-        await ctx.reply(aiReply, { raw: true });
-    } catch {
-        await ctx.reply(aiReply);
-    }
+    await sendMadaraCard(sock, msg, ctx, aiReply, input);
 
     try {
         if (memory && database && memory.remember) {
@@ -280,6 +326,7 @@ module.exports = {
     MADARA_IDENTITY,
     isMadaraOn,
     setMadaraOn,
+    sendMadaraCard,
 
     async execute(sock, msg, args, ctx) {
         if (sock && sock.sock && !msg) {
@@ -367,7 +414,7 @@ module.exports = {
             return plainReply('Speak, or send an image with a question.');
         }
 
-        await sock.sendMessage(from, { react: { text: '👹', key: msg.key } }).catch(() => {});
+        await sock.sendMessage(from, { react: { text: '🫀', key: msg.key } }).catch(() => {});
 
         const userPrompt = input || (attachment && attachment.type === 'video'
             ? 'Describe what is in this video.'
@@ -378,7 +425,7 @@ module.exports = {
             aiReply = finalizeReply(await askMultimodal({
                 key: 'madara:' + madaraStoreKey(sock, chatKey),
                 system: MADARA_IDENTITY + ' You can inspect attached images. Only state what is visible.',
-                user: '[Madara Uchiha. Creator of bot: 𝙼𝙰𝙳𝙰𝚁𝙰𝙳𝙴𝚅.]\n\n' + userPrompt,
+                user: '[Madara Uchiha. Creator of bot: 𝙼𝙰𝙳𝙰𝚁𝙰𝐃𝙴𝚅.]\n\n' + userPrompt,
                 media: attachment.media,
                 remember: true,
                 compact: true,
@@ -405,7 +452,7 @@ module.exports = {
             return;
         }
 
-        await plainReply(aiReply);
+        await sendMadaraCard(sock, msg, ctx, aiReply, userPrompt);
 
         try {
             if (memory && database && memory.remember && input) {
