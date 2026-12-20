@@ -10,6 +10,7 @@ const {
 
 const D = path.resolve('./cache/debug_msg');
 const M = 125;
+const attachedSocks = new WeakSet();
 
 function ensureDir() { fs.mkdirSync(D, { recursive: true }); }
 
@@ -27,7 +28,7 @@ function extractBiz(obj) {
         if (!v || typeof v !== 'object') return;
         for (const [k, x] of Object.entries(v)) {
             const q = p ? `${p}.${k}` : k;
-            if (/biz|business|native.?flow|bot|interactive/i.test(k)) {
+            if (/biz|business|native.?flow|bot|interactive|call|stub/i.test(k)) {
                 out.push({ path: q, key: k, value: x });
             }
             if (x && typeof x === 'object') walk(x, q);
@@ -37,10 +38,17 @@ function extractBiz(obj) {
     return out;
 }
 
+function writeRecord(id, data) {
+    ensureDir();
+    const t = Date.now();
+    const safeId = String(id || 'unknown').replace(/[^\w.-]/g, '_');
+    fs.writeFileSync(path.join(D, `${t}_${safeId}.json`), JSON.stringify(data, null, 2));
+    cleanup();
+}
+
 function save(msg) {
     if (!msg) return;
     try {
-        ensureDir();
         const id = msg.key?.id || 'unknown';
         const t  = Date.now();
         const data = {
@@ -59,9 +67,24 @@ function save(msg) {
             participantAlt: msg.key?.participantAlt || null,
             bizNodes: extractBiz(msg)
         };
-        const safeId = id.replace(/[^\w.-]/g, '_');
-        fs.writeFileSync(path.join(D, `${t}_${safeId}.json`), JSON.stringify(data, null, 2));
-        cleanup();
+        writeRecord(id, data);
+    } catch {}
+}
+
+function saveCall(call) {
+    if (!call) return;
+    try {
+        const id = call.id || `call_${Date.now()}`;
+        const data = {
+            capturedAt: new Date().toISOString(),
+            messageId: id,
+            type: 'call_event',
+            key: call.from ? { remoteJid: call.from, id } : null,
+            message: { call },
+            call,
+            bizNodes: extractBiz({ call })
+        };
+        writeRecord(id, data);
     } catch {}
 }
 
@@ -98,6 +121,32 @@ function find(key) {
     return null;
 }
 
+function attach(sock) {
+    if (!sock || !sock.ev) return;
+    if (attachedSocks.has(sock)) return;
+    attachedSocks.add(sock);
+
+    // Capture Baileys call events (call offers, call-logs, bcall, malformed call stanzas)
+    sock.ev.on('call', (calls) => {
+        try {
+            const arr = Array.isArray(calls) ? calls : [calls];
+            for (const c of arr) saveCall(c);
+        } catch (e) {
+            console.error('[debugmsg:call]', e.message);
+        }
+    });
+
+    // Capture every upsert (notify + append) even if handler later drops it
+    sock.ev.on('messages.upsert', (upsert) => {
+        try {
+            if (!upsert || !Array.isArray(upsert.messages)) return;
+            for (const m of upsert.messages) save(m);
+        } catch (e) {
+            console.error('[debugmsg:upsert]', e.message);
+        }
+    });
+}
+
 function buildCodeBlockInteractive(title, codeText) {
     return proto.Message.InteractiveMessage.fromObject({
         header: proto.Message.InteractiveMessage.Header.fromObject({
@@ -119,16 +168,6 @@ function buildCodeBlockInteractive(title, codeText) {
             ],
             messageVersion: 3,
         }),
-        contextInfo: {
-            forwardingScore: 1,
-            isForwarded: true,
-            forwardOrigin: 4,
-            forwardedAiBotMessageInfo: { botJid: '0@bot' },
-            aiProvenance: {
-                c2PaMetadata: { createdWithGenAi: true, editedWithGenAi: true },
-                iptcMetadata: { createdWithGenAi: true, editedWithGenAi: true },
-            },
-        },
     });
 }
 
@@ -151,12 +190,14 @@ module.exports = {
     name     : 'debugmsg',
     aliases  : ['debugm', 'dumpmsg', 'msgjson', 'findmsg'],
     category : 'system',
-    desc     : '🔍 Dump or inspect captured message JSON + biz/bot nodes',
+    desc     : '🔍 Dump or inspect captured message JSON + biz/bot/call nodes',
     usage    : '.debugmsg (reply to message or pass message ID)',
-    ownerOnly: false,
+    ownerOnly: true,
 
     save,
+    saveCall,
     find,
+    attach,
 
     async execute(sock, msg, args, ctx) {
         const s = ctx.settings || {};
@@ -191,6 +232,7 @@ module.exports = {
 
         const summary = {
             messageId: data.messageId,
+            type: data.type || 'message',
             fromMe: data.fromMe,
             remoteJid: data.remoteJid,
             participant: data.participant,
@@ -208,10 +250,9 @@ module.exports = {
             message: data.message || null
         }, null, 2);
 
-        // 1. Send native code block
         try {
             const interactiveMessage = buildCodeBlockInteractive(
-                `Debug · ${summary.messageId.slice(0, 24)}`,
+                `Debug · ${String(summary.messageId).slice(0, 24)}`,
                 codeText
             );
 
@@ -230,22 +271,19 @@ module.exports = {
             await reply(`❌ Could not render code block: ${e.message}${footer}`);
         }
 
-        // 2. Always send JSON file (or when full/extra arg passed)
-        if (args?.[1] === 'full' || true) {
-            try {
-                const tmp = path.join(D, `dump_${summary.messageId.replace(/[^\w.-]/g, '_')}.json`);
-                fs.writeFileSync(tmp, JSON.stringify(data, null, 2));
-                await sock.sendMessage(chat, {
-                    document: fs.readFileSync(tmp),
-                    mimetype: 'application/json',
-                    fileName: `debug_${summary.messageId}.json`,
-                    caption: `📄 Full captured message JSON${footer}`
-                }, { quoted: msg });
-                try { fs.unlinkSync(tmp); } catch {}
-            } catch (e) {
-                console.error('[debugmsg:file]', e.message);
-                await reply(`❌ Could not send JSON file: ${e.message}${footer}`);
-            }
+        try {
+            const tmp = path.join(D, `dump_${String(summary.messageId).replace(/[^\w.-]/g, '_')}.json`);
+            fs.writeFileSync(tmp, JSON.stringify(data, null, 2));
+            await sock.sendMessage(chat, {
+                document: fs.readFileSync(tmp),
+                mimetype: 'application/json',
+                fileName: `debug_${summary.messageId}.json`,
+                caption: `📄 Full captured message JSON${footer}`
+            }, { quoted: msg });
+            try { fs.unlinkSync(tmp); } catch {}
+        } catch (e) {
+            console.error('[debugmsg:file]', e.message);
+            await reply(`❌ Could not send JSON file: ${e.message}${footer}`);
         }
     }
 };
