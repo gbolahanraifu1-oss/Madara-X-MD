@@ -1,191 +1,93 @@
 // language: JavaScript, file: commands/media/play.js
 'use strict';
-// commands/media/play.js
+const axios = require('axios');
+const { buildSurface, sendA2UI } = require('../../lib/a2ui');
 
-const megan             = require('../../lib/megan');
-const { downloadMedia } = require('../../lib/media');
-const { menuBox }       = require('../../lib/menuBox');
-const { field, divider, boldItalic, boxify } = require('../../utils/styleBox');
-const database          = require('../../utils/database');
-const axios             = require('axios');
-const crypto            = require('crypto');
-
-function frame(phone, emoji, title, lines, forceFrame = false) {
-    const auto  = typeof database.getAutoFrame === 'function' && database.getAutoFrame(phone);
-    const style = typeof database.getBoxStyle  === 'function' && database.getBoxStyle(phone);
-
-    if (!auto && !forceFrame) {
-        return `${emoji} *${title}*\n${lines.map(l => l).join('\n')}`;
-    }
-
-    if (style === 'stylebox') {
-        return boxify(lines.join('\n'), `${emoji} ${title}`);
-    }
-
-    return menuBox(emoji, title, lines);
+async function ytSearch(query) {
+  try {
+    const yts = require('yt-search');
+    const r = await yts(query);
+    return r?.videos?.[0] || null;
+  } catch { return null; }
 }
 
-function buildEmbeddedMusic(result, mediaBuffer) {
-    const title  = result.title || 'Unknown Title';
-    const author = result.author || result.artist || result.channel || 'Unknown Artist';
-    const songId = result.videoId || result.id || crypto.createHash('md5').update(`${title}:${author}`).digest('hex');
-    const sha256 = crypto.createHash('sha256').update(mediaBuffer || title).digest('base64');
-
-    return {
-        musicContentMediaId: `music_${songId}`,
-        songId: String(songId),
-        author: String(author),
-        title: String(title),
-        artworkDirectPath: result.thumbnail || '',
-        artworkSha256: sha256,
-        artworkEncSha256: sha256,
-        artistAttribution: author,
-        countryBlocklist: '',
-        isExplicit: false,
-        artworkMediaKey: '',
-        musicSongStartTimeInMs: 0,
-        derivedContentStartTimeInMs: 0,
-        overlapDurationInMs: 0
-    };
+async function downloadAudio(url) {
+  try {
+    const ytdl = require('ytdl-core');
+    const stream = ytdl(url, { filter: 'audioonly', quality: 'highestaudio' });
+    const chunks = [];
+    return new Promise((resolve, reject) => {
+      stream.on('data', c => chunks.push(c));
+      stream.on('end', () => resolve(Buffer.concat(chunks)));
+      stream.on('error', reject);
+    });
+  } catch { return null; }
 }
 
 module.exports = {
-    name    : 'play',
-    aliases : ['song', 'music', 'mp3'],
-    category: 'media',
-    desc    : 'Search and download a song as MP3 with music widget',
-    usage   : '.play <song name>',
+  name: 'play',
+  aliases: ['song', 'music', 'mp3'],
+  category: 'media',
+  desc: 'Search and play a track with A2UI card',
+  usage: '.play <song name>',
 
-    execute: async (sock, msg, args, ctx) => {
-        const query = args.join(' ').trim();
-        const from  = ctx.from;
-        const phone = ctx.sessionPhone || '';
+  async execute(sock, msg, args, ctx) {
+    const from = ctx.from || msg.key.remoteJid;
+    const query = args.join(' ').trim();
+    if (!query) return ctx.reply('❌ Usage: .play <song name>');
 
-        if (!query) {
-            return sock.sendMessage(from, {
-                text: frame(phone, '🎵', 'PLAY', [
-                    'Provide a song name.',
-                    divider(),
-                    field('Usage', '.play robbery juice wrld'),
-                ], true),
-            }, { quoted: msg });
-        }
+    const video = await ytSearch(query);
+    if (!video?.url) return ctx.reply(`❌ No result for: ${query}`);
 
+    const title = video.title || query;
+    const author = video.author?.name || 'Unknown';
+    const duration = video.seconds || 0;
+    const thumb = video.thumbnail || '';
+
+    const sections = [
+      buildSurface({
+        name: 'Play',
+        content: [
+          { id: 'root', component: 'Column', children: ['head', 'img', 'message', 'stats', 'callout'] },
+          { id: 'head', component: 'Header', title: 'Now Playing', subtitle: title },
+          ...(thumb ? [{ id: 'img', component: 'Image', url: thumb, description: title, fit: 'contain', variant: 'mediumFeature' }] : []),
+          {
+            id: 'message',
+            component: 'Message',
+            sender: author,
+            subject: title,
+            body: `${duration ? duration + 's' : ''}`
+          },
+          {
+            id: 'stats',
+            component: 'Stats',
+            layout: 'grid',
+            items: [
+              { label: 'Title', value: title },
+              { label: 'Author', value: author },
+              { label: 'Duration', value: duration ? `${duration}s` : '—' }
+            ]
+          },
+          { id: 'callout', component: 'Callout', text: `Source: YouTube`, tone: 'positive' }
+        ],
+        fallback: `Now playing: ${title} — ${author}`
+      })
+    ];
+
+    await sendA2UI(sock, from, sections, { quoted: msg });
+
+    // Try audio download/send
+    try {
+      const buf = await downloadAudio(video.url);
+      if (buf?.length) {
         await sock.sendMessage(from, {
-            text: frame(phone, '🔍', 'SEARCHING', [
-                field('Query', query),
-            ]),
+          audio: buf,
+          mimetype: 'audio/mpeg',
+          fileName: `${title.replace(/[^\w\s-]/g, '').slice(0, 40)}.mp3`
         }, { quoted: msg });
-
-        const MAX_ATTEMPTS = 3;
-        let result, media, lastError;
-
-        for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-            try {
-                const body = await megan.request('/download/dlmp3', { q: query });
-                result = megan.normalizeMedia(body, 'audio');
-            } catch (e) {
-                console.error(`[play] Megan failed (attempt ${attempt}/${MAX_ATTEMPTS}):`, e.message);
-                lastError = e;
-                continue;
-            }
-
-            if (!result.url) {
-                lastError = new Error('No audio URL returned.');
-                continue;
-            }
-
-            if (attempt === 1) {
-                await sock.sendMessage(from, {
-                    text: frame(phone, '⬇️', 'DOWNLOADING', [
-                        field('Title',    result.title || query),
-                        field('Duration', result.duration || '—'),
-                    ]),
-                });
-            }
-
-            try {
-                media = await downloadMedia(result.url, { kind: 'audio', timeout: 120000 });
-                lastError = null;
-                break;
-            } catch (e) {
-                console.error(`[play] download failed (attempt ${attempt}/${MAX_ATTEMPTS}):`, e.message, result.url);
-                lastError = e;
-            }
-        }
-
-        if (!media) {
-            return sock.sendMessage(from, {
-                text: frame(phone, '❌', 'DOWNLOAD FAILED', [
-                    field('Query', query),
-                    field('Error', lastError?.message || 'Unknown error'),
-                    `Tried ${MAX_ATTEMPTS} times — the provider's link kept expiring before download. Try again in a moment.`,
-                ], true),
-            }, { quoted: msg });
-        }
-
-        const title    = result.title    || query;
-        const duration = result.duration || '—';
-        const thumb    = result.thumbnail;
-        const botName  = ctx.settings?.botName || 'MADARA X-MD';
-
-        const posterCaption = frame(phone, '🎵', 'NOW PLAYING', [
-            field('Title',    title),
-            field('Duration', duration),
-            field('Source',   'Megan APIs'),
-            divider(),
-            boldItalic(`© ${botName}`),
-        ], true);
-
-        if (thumb && /^https?:\/\//i.test(thumb)) {
-            try {
-                const imgRes = await axios.get(thumb, {
-                    responseType    : 'arraybuffer',
-                    timeout         : 15000,
-                    maxContentLength: 10 * 1024 * 1024,
-                    validateStatus  : () => true,
-                });
-                if (imgRes.status >= 200 && imgRes.status < 300 && imgRes.data?.length) {
-                    const ct   = String(imgRes.headers['content-type'] || '').split(';')[0].trim();
-                    const mime = /^image\//i.test(ct) ? ct : 'image/jpeg';
-                    await sock.sendMessage(from, {
-                        image   : Buffer.from(imgRes.data),
-                        mimetype: mime,
-                        caption : posterCaption,
-                    }, { quoted: msg });
-                }
-            } catch (_) {}
-        }
-
-        // ── Audio + Music Widget ───────────────────────────────────────
-        const safeName = title.replace(/[^\w\s\-]/g, '').trim() || 'audio';
-        const embeddedMusic = buildEmbeddedMusic(result, media.buffer);
-
-        const audioPayload = {
-            audio: media.buffer,
-            mimetype: media.mimetype || 'audio/mpeg',
-            fileName: `${safeName}.mp3`,
-            ptt: false,
-            contextInfo: {
-                // attach music metadata via context/fallback
-                musicMetadata: embeddedMusic
-            }
-        };
-
-        await sock.sendMessage(from, audioPayload, { quoted: msg });
-
-        // Also send the MusicMessage widget bubble (visual card + lyrics/metadata)
-        try {
-            await sock.sendMessage(from, {
-                musicMessage: {
-                    embeddedMusic,
-                    songUri: result.url || '',
-                    artworkUri: thumb || '',
-                    style: 1 // VINYL
-                }
-            }, { quoted: msg });
-        } catch (e) {
-            console.error('[play] music widget failed:', e.message);
-        }
-    },
+      }
+    } catch (e) {
+      console.error('[play:audio]', e.message);
+    }
+  }
 };
