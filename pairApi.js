@@ -15,6 +15,7 @@ const _warming  = new Map();
 
 const { activeSessions, getPairingCode, hasRegisteredCredentials } = require('./lib/pairManager');
 const maintenance = require('./lib/maintenance');
+const sessionTheme = require('./lib/sessionTheme');
 
 let _getOrCreateSock = null;
 let _clearSession    = null;
@@ -161,6 +162,13 @@ async function handleRequest(req, res) {
             return;
         }
 
+        const rawTheme = String(parsed.query.theme || '').trim().toLowerCase();
+        if (rawTheme && !sessionTheme.NAMES.includes(rawTheme)) {
+            res.writeHead(400);
+            res.end(JSON.stringify({ error: `Invalid theme. Choose one of: ${sessionTheme.NAMES.join(', ')}` }));
+            return;
+        }
+
         // Never destroy an existing session just to issue another pairing code.
         // Reuse unregistered sockets; registered sessions reconnect via /warm.
         if (_pending.has(phone)) {
@@ -175,8 +183,12 @@ async function handleRequest(req, res) {
             return;
         }
 
-        console.log(`[WebPair] 📲 Pair requested for +${phone} (mode: ${mode})`);
+        console.log(`[WebPair] 📲 Pair requested for +${phone} (mode: ${mode}${rawTheme ? `, theme: ${rawTheme}` : ''})`);
         const started = Date.now();
+
+        if (rawTheme) {
+            sessionTheme.setPreselected(phone, rawTheme);
+        }
 
         let responded = false;
         const httpTimer = setTimeout(() => {
@@ -206,7 +218,7 @@ async function handleRequest(req, res) {
                 responded = true;
                 clearTimeout(httpTimer);
                 res.writeHead(200);
-                res.end(JSON.stringify({ code: formatted, phone, mode, ms }));
+                res.end(JSON.stringify({ code: formatted, phone, mode, ms, theme: rawTheme || undefined }));
             }
         } catch (err) {
             _pending.delete(phone);
@@ -245,7 +257,7 @@ function init(getOrCreateSock, clearSession) {
     server.listen(PORT, '0.0.0.0', () => {
         const botUrl = process.env.BOT_URL || `http://0.0.0.0:${PORT}`;
         console.log(`🌐 [WebPair PRO] API on port ${PORT} — ${botUrl}`);
-        console.log(`   GET  /pair?phone=<number>&mode=custom|normal`);
+        console.log(`   GET  /pair?phone=<number>&mode=custom|normal&theme=<optional>`);
         console.log(`   POST /session/clear  { "phone": "<number>" }`);
         console.log(`   GET  /ping   (keep-alive probe)`);
         console.log(`   GET  /health`);
