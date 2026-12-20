@@ -1,174 +1,78 @@
 // language: JavaScript, file: commands/system/device.js
 'use strict';
-
-const deviceCache = new Map();
-
-// Proper WA message ID prefix signatures
-const ID_SIGNATURES = [
-    { prefix: '3EB0', name: '💻 WhatsApp Web / Desktop' },
-    { prefix: 'BAE5', name: '🤖 Android Phone' },
-    { prefix: 'BAE6', name: '🤖 Android Phone' },
-    { prefix: 'BAE9', name: '🍎 iPhone / iOS' },
-    { prefix: '3A',   name: '🤖 Android Phone' },
-    { prefix: '3F',   name: '🏢 Business API / Cloud API' },
-    { prefix: '5E',   name: '📱 iPad / iOS Tablet' },
-    { prefix: '1A',   name: '📞 KaiOS / Feature Phone' },
-    { prefix: 'E3',   name: '🤖 Android Business' },
-];
-
-function getDeviceName(id) {
-    if (!id) return null;
-    const up = String(id).toUpperCase();
-    for (const { prefix, name } of ID_SIGNATURES) {
-        if (up.startsWith(prefix)) return name;
-    }
-    return null;
-}
-
-function getContextInfo(message) {
-    const queue = [message?.message];
-    const seen = new Set();
-    while (queue.length) {
-        const node = queue.shift();
-        if (!node || typeof node !== 'object' || seen.has(node)) continue;
-        seen.add(node);
-        if (node.contextInfo) return node.contextInfo;
-        for (const value of Object.values(node)) {
-            if (value && typeof value === 'object') queue.push(value);
-        }
-    }
-    return {};
-}
-
-function findDeviceListMetadata(msg) {
-    const candidates = [
-        msg?.message?.messageContextInfo?.deviceListMetadata,
-        msg?.msg?.messageContextInfo?.deviceListMetadata,
-        msg?.message?.deviceSentMessage?.message?.messageContextInfo?.deviceListMetadata,
-    ].filter(Boolean);
-    return candidates[0] || null;
-}
-
-function getPlatformFromMsg(msg) {
-    try {
-        return msg.message?.deviceSentMessage?.device
-            || msg.message?.messageContextInfo?.device
-            || msg.msg?.messageContextInfo?.device
-            || msg.userAgent?.platform
-            || null;
-    } catch { return null; }
-}
-
-function cleanMessageId(value) {
-    return String(value || '').replace(/\s+/g, '').trim();
-}
+const os = require('os');
+const { buildSurface, sendA2UI } = require('../../lib/a2ui');
 
 function normalizeJid(jid) {
-    if (!jid) return 'unknown';
-    const raw = String(jid);
-    const slot = raw.match(/:(\d+)@/)?.[1] || '0';
-    const num = raw.split('@')[0].split(':')[0].replace(/[^0-9]/g, '');
-    return { num: num || 'unknown', slot };
+  if (!jid) return 'unknown';
+  const raw = String(jid);
+  const num = raw.split('@')[0].split(':')[0].replace(/[^0-9]/g, '');
+  return num || 'unknown';
 }
 
 module.exports = {
-    name: 'device',
-    aliases: ['deviceinfo', 'msgdevice', 'dv'],
-    category: 'system',
-    desc: 'Detect the likely WhatsApp device from a message',
-    usage: '.device (or reply to a message)',
-    waitReact: false,
+  name: 'device',
+  aliases: ['deviceinfo', 'msgdevice', 'dv'],
+  category: 'system',
+  desc: 'Device info card',
+  usage: '.device (or reply to a message)',
+  waitReact: false,
 
-    async execute(sock, msg, args, ctx) {
-        const contextInfo = getContextInfo(msg);
-        const quotedId = cleanMessageId(contextInfo.stanzaId);
-        const suppliedId = cleanMessageId(args.join(''));
-        const messageId = suppliedId || quotedId || cleanMessageId(msg.key?.id);
+  async execute(sock, msg, args, ctx) {
+    const from = ctx.from || msg.key.remoteJid;
+    const msgContent = msg.message || {};
+    const ctxInfo =
+      msgContent.extendedTextMessage?.contextInfo ||
+      msgContent.imageMessage?.contextInfo ||
+      msgContent.videoMessage?.contextInfo ||
+      Object.values(msgContent).find(v => v && typeof v === 'object' && v.contextInfo?.stanzaId)?.contextInfo;
 
-        const targetJid = contextInfo.participant
-            || contextInfo.remoteJid
-            || msg.key?.participant
-            || msg.key?.remoteJid
-            || ctx.sender;
+    const quotedId = ctxInfo?.stanzaId || '';
+    const targetJid = ctxInfo?.participant || ctxInfo?.remoteJid || msg.key?.participant || msg.key?.remoteJid || ctx.sender;
+    const num = normalizeJid(targetJid);
+    const slot = String(targetJid).match(/:(\d+)@/)?.[1] || '0';
+    const sig = quotedId ? quotedId.slice(0, 4).toUpperCase() : 'N/A';
 
-        const { num: targetNumber, slot: deviceSlot } = normalizeJid(targetJid);
-        const cacheKey = `${targetNumber}@s.whatsapp.net`;
+    let device = 'Unknown';
+    if (quotedId.startsWith('3EB0')) device = 'WhatsApp Web / Desktop';
+    else if (quotedId.startsWith('BAE5') || quotedId.startsWith('BAE6')) device = 'Android';
+    else if (quotedId.startsWith('BAE9')) device = 'iPhone / iOS';
+    else if (quotedId.length > 21) device = 'Android';
 
-        const dlmd = findDeviceListMetadata(msg);
+    const sections = [
+      buildSurface({
+        name: 'Device Info',
+        content: [
+          { id: 'root', component: 'Column', children: ['head', 'table', 'stats', 'callout'] },
+          { id: 'head', component: 'Header', title: 'Device Info', subtitle: `@${num}` },
+          {
+            id: 'table',
+            component: 'Table',
+            columns: ['Field', 'Value'],
+            rows: [
+              { cells: ['User', num] },
+              { cells: ['Message ID', quotedId || '—'] },
+              { cells: ['ID Signature', sig] },
+              { cells: ['Device', device] },
+              { cells: ['Slot', slot] }
+            ],
+            layout: 'even'
+          },
+          {
+            id: 'stats',
+            component: 'Stats',
+            layout: 'grid',
+            items: [
+              { label: 'Host', value: os.hostname() },
+              { label: 'Platform', value: `${os.platform()} ${os.arch()}` }
+            ]
+          },
+          { id: 'callout', component: 'Callout', text: 'Detection based on WA message ID + context metadata', tone: 'neutral' }
+        ],
+        fallback: `Device: ${device}\nUser: ${num}\nID: ${quotedId || 'N/A'}`
+      })
+    ];
 
-        let device = '❓ Unknown Device';
-        let source = 'fallback';
-
-        // 1. Message ID signature (most reliable)
-        if (messageId) {
-            const hit = getDeviceName(messageId);
-            if (hit) {
-                device = hit;
-                source = 'message ID signature';
-            }
-        }
-
-        // 2. Message platform field
-        if (device.includes('Unknown')) {
-            const platform = getPlatformFromMsg(msg);
-            if (platform) {
-                const p = String(platform).toLowerCase();
-                if (p.includes('android'))      { device = '🤖 Android Phone'; source = 'message platform'; }
-                else if (p.includes('ios'))     { device = '🍎 iPhone / iOS'; source = 'message platform'; }
-                else if (p.includes('web'))     { device = '💻 WhatsApp Web'; source = 'message platform'; }
-                else if (p.includes('business')){ device = '🏢 Business API'; source = 'message platform'; }
-            }
-        }
-
-        // 3. DeviceListMetadata account type
-        if (device.includes('Unknown') && dlmd) {
-            const st = dlmd.senderAccountType;
-            const rt = dlmd.receiverAccountType;
-            const typeStr = String(st ?? rt ?? '');
-            if (typeStr.includes('E2EE') || typeStr.includes('1')) {
-                device = '📱 E2EE Client';
-                source = 'deviceListMetadata';
-            }
-        }
-
-        // 4. Cache fallback
-        if (device.includes('Unknown') && deviceCache.has(cacheKey)) {
-            device = deviceCache.get(cacheKey);
-            source = 'device cache';
-        }
-
-        // 5. Store cache
-        if (!device.includes('Unknown') && cacheKey) {
-            deviceCache.set(cacheKey, device);
-        }
-
-        const lines = [
-            `${device} *WhatsApp Device Info*`,
-            ``,
-            `👤 *User:* ${targetNumber}`,
-            `🆔 *Message ID:* ${messageId || 'Unavailable'}`,
-            `🔎 *ID Signature:* ${messageId ? messageId.slice(0, 4).toUpperCase() : 'N/A'}`,
-            `💻 *Device:* *${device}*`,
-            `📟 *Slot:* ${deviceSlot}`,
-            `📌 *Source:* ${source}`,
-        ];
-
-        if (dlmd) {
-            lines.push(
-                ``,
-                `📡 *DeviceListMetadata*`,
-                `├ senderKeyHash: ${dlmd.senderKeyHash ? 'present' : 'none'}`,
-                `├ senderTimestamp: ${dlmd.senderTimestamp || '?'}`,
-                `├ senderKeyIndexes: ${Array.isArray(dlmd.senderKeyIndexes) ? dlmd.senderKeyIndexes.length : 0}`,
-                `├ senderAccountType: ${dlmd.senderAccountType ?? '?'}`,
-                `└ receiverAccountType: ${dlmd.receiverAccountType ?? '?'}`
-            );
-        }
-
-        lines.push(``, `_Detection based on WA 2026 ID signatures + context metadata_`);
-        await ctx.reply(lines.join('\n') + ctx.FOOTER);
-    },
+    await sendA2UI(sock, from, sections, { quoted: msg });
+  }
 };
-
-module.exports.getDeviceName = getDeviceName;
-module.exports.deviceCache = deviceCache;
