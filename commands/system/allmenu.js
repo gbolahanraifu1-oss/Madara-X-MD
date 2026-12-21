@@ -1,142 +1,100 @@
 // language: JavaScript, file: commands/system/allmenu.js
 'use strict';
 
-let tokenizeCode;
-try { ({ tokenizeCode } = require('@itsliaaa/baileys')); } catch (_) { tokenizeCode = null; }
+const fs = require('fs');
+const path = require('path');
 
-const utils = require('../../lib/utils');
-const quotedContext = utils.quotedContext || {
-    forwardingScore: 1,
-    isForwarded: true,
-    forwardOrigin: 'META_AI',
-    forwardedAiBotMessageInfo: {
-        botName: 'Meta AI',
-        botJid: '13135550002@s.whatsapp.net',
-        creatorName: ''
+let a2ui = null;
+try { a2ui = require('../../lib/a2ui'); } catch (_) {}
+
+function getCategories() {
+    const dir = path.resolve('./commands');
+    const map = new Map();
+    if (!fs.existsSync(dir)) return map;
+
+    for (const cat of fs.readdirSync(dir)) {
+        const catPath = path.join(dir, cat);
+        if (!fs.statSync(catPath).isDirectory()) continue;
+        const files = fs.readdirSync(catPath).filter(f => f.endsWith('.js'));
+        if (!files.length) continue;
+        map.set(cat, files.map(f => f.replace(/\.js$/, '')));
     }
-};
-
-function buildAllMenuText() {
-    const loader = require('../../lib/loader');
-    const categories = loader.getCategories ? loader.getCategories() : new Map();
-    const allCmds = loader.getAllCommands ? loader.getAllCommands() : null;
-
-    let body = 'AI (3)\n• ai\n• aianalyze\n• aiart';
-    let total = 0;
-
-    if (categories && categories.size) {
-        const blocks = [];
-        for (const cat of [...categories.keys()].sort((a, b) => a.localeCompare(b))) {
-            const plugins = (categories.get(cat) || [])
-                .filter((p, i, arr) => arr.findIndex(x => x.name === p.name) === i)
-                .sort((a, b) => a.name.localeCompare(b.name));
-            if (!plugins.length) continue;
-            total += plugins.length;
-            blocks.push(`${cat.toUpperCase()} (${plugins.length})\n${plugins.map(p => `• ${p.name}`).join('\n')}`);
-        }
-        if (blocks.length) body = blocks.join('\n\n');
-    }
-
-    const catCount = categories && categories.size ? categories.size : 0;
-    const totalCount = total || (allCmds && allCmds.size) || 0;
-    const header = `MADARA X-MD ALL COMMANDS\n${totalCount} commands - ${catCount} categories`;
-
-    return { header, body, totalCount, catCount };
-}
-
-async function runAllmenu(sock, from, msg, quotedOverride) {
-    const chat = from || msg?.key?.remoteJid;
-    const quoted = quotedOverride || msg;
-
-    try {
-        const { header, body } = buildAllMenuText();
-
-        // Chunk if huge so WhatsApp never drops the payload
-        const CHUNK = 45000;
-        const chunks = [];
-        for (let i = 0; i < body.length; i += CHUNK) {
-            chunks.push(body.slice(i, i + CHUNK));
-        }
-
-        let sentAny = false;
-        for (const chunk of chunks) {
-            const richPayload = {
-                disclaimerText: 'MADARA X-MD',
-                richResponse: [
-                    { text: header },
-                    {
-                        language: 'javascript',
-                        code: tokenizeCode ? tokenizeCode(chunk, 'javascript') : chunk
-                    }
-                ],
-                contextInfo: quotedContext
-            };
-
-            try {
-                const res = await sock.sendMessage(chat, richPayload, { quoted });
-                if (res) sentAny = true;
-                continue;
-            } catch (richErr) {
-                console.error('[allmenu:rich]', richErr.message);
-            }
-
-            // Fallback: native code_block interactiveMessage
-            try {
-                const payload = {
-                    interactiveMessage: {
-                        header: { title: '卍 MADARA X-MD', hasMediaAttachment: false },
-                        body: { text: header },
-                        nativeFlowMessage: {
-                            buttons: [{
-                                name: 'code_block',
-                                buttonParamsJson: JSON.stringify({
-                                    display_text: 'View code',
-                                    code: chunk
-                                })
-                            }],
-                            messageVersion: 3
-                        },
-                        contextInfo: quotedContext
-                    }
-                };
-                await sock.sendMessage(chat, payload, { quoted });
-                sentAny = true;
-                continue;
-            } catch (cbErr) {
-                console.error('[allmenu:codeblock]', cbErr.message);
-            }
-
-            // Final fallback: plain text
-            try {
-                await sock.sendMessage(chat, {
-                    text: `${header}\n\n${chunk}`
-                }, { quoted });
-                sentAny = true;
-            } catch (txtErr) {
-                console.error('[allmenu:text]', txtErr.message);
-            }
-        }
-
-        return sentAny;
-    } catch (e) {
-        console.error('[allmenu]', e);
-        await sock.sendMessage(chat, {
-            text: `ALLMENU ERROR:\n${e?.stack || e?.message || e}`
-        }, { quoted });
-        return false;
-    }
+    return map;
 }
 
 module.exports = {
     name: 'allmenu',
-    aliases: ['allcmds', 'allcommands', 'cmdlist'],
+    aliases: ['menu', 'help', 'allcmds', 'commands'],
     category: 'system',
-    desc: 'List every command',
+    desc: 'Command list (A2UI CheckBox rows)',
     usage: '.allmenu',
 
-    run: async ({ sock, from, msg, ctx }) =>
-        runAllmenu(sock, from, msg, ctx?.quotedContext),
+    async execute(sock, msg, args, ctx) {
+        const from = ctx?.from || msg.key.remoteJid;
+        const reply = ctx?.reply
+            ? (t) => ctx.reply(t)
+            : (t) => sock.sendMessage(from, { text: String(t) }, { quoted: msg });
 
-    execute: async (sock, msg, args, ctx) =>
-        runAllmenu(sock, ctx?.from || msg.key.remoteJid, msg, ctx?.quotedContext),
+        const prefix = ctx?.settings?.prefix || '.';
+        const cats = getCategories();
+        if (!cats.size) return reply('❌ No commands loaded.');
+
+        const entries = [...cats.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+
+        if (a2ui?.buildSurface && a2ui?.sendA2UI) {
+            const components = [
+                { id: 'root', component: 'Card', child: 'main' },
+                { id: 'main', component: 'Column', children: ['title', 'div', 'sub', 'rows'] },
+                { id: 'title', component: 'Text', text: '📦 COMMANDS', variant: 'h2' },
+                { id: 'div', component: 'Divider', axis: 'horizontal' },
+                { id: 'sub', component: 'Text', text: `${cats.size} categories · ${prefix}` }
+            ];
+
+            const rowIds = [];
+            entries.forEach(([cat, cmds], i) => {
+                components.push({
+                    id: `h${i}`,
+                    component: 'Text',
+                    text: `${cat.toUpperCase()} (${cmds.length})`,
+                    variant: 'h3'
+                });
+                components.push({
+                    id: `cb${i}`,
+                    component: 'CheckBox',
+                    label: cmds.slice(0, 15).map(c => `${prefix}${c}`).join(' · ') + (cmds.length > 15 ? ' …' : ''),
+                    value: false
+                });
+                rowIds.push(`h${i}`, `cb${i}`);
+            });
+
+            components.push({
+                id: 'rows',
+                component: 'Column',
+                children: rowIds
+            });
+
+            const fallback = entries
+                .map(([cat, cmds]) => `${cat.toUpperCase()} (${cmds.length}): ${cmds.slice(0, 12).map(c => prefix + c).join(', ')}`)
+                .join('\n');
+
+            try {
+                const sent = await a2ui.sendA2UI(sock, from, [
+                    a2ui.buildSurface({
+                        name: 'All Menu',
+                        catalog: 1,
+                        content: components,
+                        fallback: fallback.slice(0, 1800)
+                    })
+                ], { quoted: msg });
+                if (sent) return;
+            } catch (e) {
+                console.error('[allmenu:a2ui]', e.message);
+            }
+        }
+
+        const text = entries
+            .map(([cat, cmds]) => `*${cat.toUpperCase()}* (${cmds.length})\n${cmds.map(c => prefix + c).join(' · ')}`)
+            .join('\n\n');
+        await reply(text);
+    }
 };
