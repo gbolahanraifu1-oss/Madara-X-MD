@@ -192,7 +192,7 @@ async function runSafeCmd(sock, msg, ctx, cmdName) {
     }
 }
 
-// ── Pure v1 A2UI Madara card (Card + Text + Row + Divider + Callout only) ──
+// ── v1 A2UI card: Card, Column, Row, Text, Divider, Callout only ──
 function buildMadaraV1Sections(promptText, replyText) {
     if (!a2ui || typeof a2ui.buildSurface !== 'function') return null;
 
@@ -203,17 +203,16 @@ function buildMadaraV1Sections(promptText, replyText) {
     const comps = [
         { id: 'root', component: 'Card', child: 'main' },
         { id: 'main', component: 'Column', children },
-
         { id: 'title', component: 'Text', text: '卍 MADARA UCHIHA', variant: 'h2' },
         { id: 'div', component: 'Divider', axis: 'horizontal' }
     ];
 
     if (safePrompt) {
-        children.push('q_row');
+        children.push('qrow');
         comps.push(
-            { id: 'q_row', component: 'Row', justify: 'spaceBetween', children: ['q_k', 'q_v'] },
-            { id: 'q_k', component: 'Text', text: 'Prompt' },
-            { id: 'q_v', component: 'Text', text: safePrompt }
+            { id: 'qrow', component: 'Row', justify: 'spaceBetween', children: ['qk', 'qv'] },
+            { id: 'qk', component: 'Text', text: 'Prompt' },
+            { id: 'qv', component: 'Text', text: safePrompt }
         );
     }
 
