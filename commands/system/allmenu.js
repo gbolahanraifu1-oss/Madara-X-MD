@@ -78,7 +78,7 @@ function buildTabsSurface(entries, prefix, page, totalPages) {
         id: 'callout',
         component: 'Callout',
         text: `Showing ${start} → ${end}${page < totalPages ? ` · use ${prefix}allmenu ${page + 1} for next page` : ''}`,
-        tone: 'neutral'
+        tone: 'positive'
     });
 
     return a2ui.buildSurface({
@@ -96,8 +96,17 @@ module.exports = {
     desc: 'Tabs-based command list (paginated)',
     usage: '.allmenu [page]',
 
-    async execute(sock, msg, args, ctx) {
-        const from = ctx?.from || msg.key.remoteJid;
+    async execute(sockOrBag, msgArg, argsArg, ctxArg) {
+        let sock = sockOrBag, msg = msgArg, args = argsArg, ctx = ctxArg;
+        if (sockOrBag && sockOrBag.sock && !msgArg) {
+            const bag = sockOrBag;
+            sock = bag.sock;
+            msg = bag.msg;
+            args = bag.args || [];
+            ctx = bag;
+        }
+
+        const from = ctx?.from || msg?.key?.remoteJid;
         const reply = ctx?.reply
             ? (t) => ctx.reply(t)
             : (t) => sock.sendMessage(from, { text: String(t) }, { quoted: msg });
