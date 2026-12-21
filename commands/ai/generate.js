@@ -3,7 +3,7 @@
 
 const axios = require('axios');
 const { generateImage } = require('../../utils/smartAI');
-const { sendImageCarousel, sendFallbackImages } = require('../../lib/carouselSend');
+const { sendImageCarousel, sendFallbackImages } = require('../../lib/mediaCarousel');
 
 const UNSPLASH_ACCESS_KEY = process.env.UNSPLASH_ACCESS_KEY || '';
 
