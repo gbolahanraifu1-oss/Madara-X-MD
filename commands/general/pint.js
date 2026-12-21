@@ -2,7 +2,7 @@
 'use strict';
 
 const axios = require('axios');
-const { sendImageCarousel, sendFallbackImages } = require('../../lib/carouselSend');
+const { sendImageCarousel, sendFallbackImages } = require('../../lib/mediaCarousel');
 
 async function fetchUrls(query) {
     try {
