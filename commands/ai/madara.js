@@ -220,7 +220,7 @@ function buildMadaraV1Sections(promptText, replyText) {
     comps.push({ id: 'reply', component: 'Text', text: safeReply });
 
     children.push('callout');
-    comps.push({ id: 'callout', component: 'Callout', text: 'Uchiha · MADARA X-MD', tone: 'neutral' });
+    comps.push({ id: 'callout', component: 'Callout', text: 'Uchiha · MADARA X-MD', tone: 'positive' });
 
     return [
         a2ui.buildSurface({
