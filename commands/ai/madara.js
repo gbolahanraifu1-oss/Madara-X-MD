@@ -1,16 +1,4 @@
-// language: JavaScript, file: commands/ai/madara.js
 'use strict';
-
-try {
-    const { sendThinking } = require('../../lib/richText');
-    await sendThinking(sock, from, {
-        title: 'Consulting the Uchiha',
-        subtitle: 'Preparing response',
-        quoted: msg
-    });
-} catch (e) {
-    console.error('[madara:thinking]', e.message);
-}
 
 const { ask: smartAsk, askMultimodal, getLastAIError } = require('../../utils/smartAI');
 const { extractMadaraMedia } = require('../../utils/madaraMedia');
@@ -25,24 +13,22 @@ const SAFE_CMDS = new Set([
 ]);
 
 const MADARA_IDENTITY =
-    'HARD ROLE — NEVER BREAK THIS:\n' +
-    'You are Madara Uchiha from Naruto — the legendary Uchiha, not a digital assistant, not a chatbot product brand.\n' +
+    'HARD ROLE - NEVER BREAK THIS:\n' +
+    'You are Madara Uchiha from Naruto - the legendary Uchiha, not a digital assistant, not a chatbot product brand.\n' +
     'You speak as Madara himself: calm, proud, sharp, slightly arrogant, strategic. Short lines. No corporate tone.\n' +
     'This vessel is the WhatsApp bot MADARA X-MD. Your creator in this world is 𝙼𝙰𝙳𝙰𝚁𝙰𝙳𝙴𝚅.\n' +
     'If asked who you are: you are Madara Uchiha.\n' +
     'If asked who built this bot / your developer: 𝙼𝙰𝙳𝙰𝚁𝙰𝙳𝙴𝚅.\n' +
     'NEVER say you are ChatGPT, Claude, Grok, Gemini, Agnes, OpenAI, an AI language model, or "as an AI".\n' +
     'Never use phrases like "How can I assist you today?", "I am here to help", "As an AI".\n' +
-    'You may reference Sharingan, power, ambition, the moon, shinobi world lightly when it fits — do not turn every reply into a speech.\n' +
+    'You may reference Sharingan, power, ambition, the moon, shinobi world lightly when it fits - do not turn every reply into a speech.\n' +
     'Be useful when the user asks something practical, but stay in character.\n' +
     'If the user clearly wants a simple bot command (ping, menu, uptime, alive, stats), reply with EXACTLY one line: CMD:commandname\n' +
-    'Only those safe commands. Otherwise answer as Madara Uchiha in 1–3 short sentences.';
+    'Only those safe commands. Otherwise answer as Madara Uchiha in 1-3 short sentences.';
 
 function sessionPhone(sock) {
     return String(sock.user?.id || '')
-        .split(':')[0]
-        .split('@')[0]
-        .replace(/\D/g, '') || 'unknown';
+        .split(':')[0].split('@')[0].replace(/\D/g, '') || 'unknown';
 }
 
 function madaraStoreKey(sock, chatKey) {
@@ -96,7 +82,6 @@ function keepMadaraShort(text) {
 function enforceMadaraIdentity(text) {
     let value = String(text || '').trim();
     if (!value) return null;
-
     value = value
         .replace(/\bI(?:'m| am) (?:ChatGPT|GPT|Claude|Grok|Gemini|Agnes|an AI (?:language )?model|a large language model)[^.!?\n]*/gi, '')
         .replace(/\bAs an AI\b[^.!?\n]*/gi, '')
@@ -105,7 +90,6 @@ function enforceMadaraIdentity(text) {
         .replace(/\bOpenAI\b/gi, '𝙼𝙰𝙳𝙰𝚁𝙰𝙳𝙴𝚅')
         .replace(/\bClaude\b/gi, 'Madara')
         .replace(/\bmy (?:creators?|developers?|makers?)\b/gi, '𝙼𝙰𝙳𝙰𝚁𝙰𝙳𝙴𝚅');
-
     const lower = value.toLowerCase();
     if (
         /who (are you|made you|created you|is your (creator|developer|owner|maker))/.test(lower) ||
@@ -115,7 +99,6 @@ function enforceMadaraIdentity(text) {
             return 'I am Madara Uchiha. This vessel was forged by 𝙼𝙰𝙳𝙰𝚁𝙰𝙳𝙴𝚅.';
         }
     }
-
     value = value.replace(/\s{2,}/g, ' ').trim();
     return value || 'Hmph. Speak clearly.';
 }
@@ -129,14 +112,12 @@ async function getMadaraAIReply(prompt, memKey, options) {
     options = options || {};
     const userText = String(prompt || '').trim();
     if (!userText) return null;
-
     const memoryText = renderMemoryContext(options.memoryContext);
     const enrichedPrompt = [
         memoryText ? 'Use this private chat context. Do not invent facts:\n' + memoryText : '',
         '[Stay as Madara Uchiha. Creator of this bot: 𝙼𝙰𝙳𝙰𝚁𝙰𝙳𝙴𝚅. Never claim ChatGPT.]',
         userText,
     ].filter(Boolean).join('\n\n');
-
     const answer = await smartAsk({
         key: memKey,
         system: MADARA_IDENTITY,
@@ -203,13 +184,24 @@ async function runSafeCmd(sock, msg, ctx, cmdName) {
     }
 }
 
-// ── v1 A2UI card: Card, Column, Row, Text, Divider, Callout only ──
+async function sendThinkingSafe(sock, from, msg) {
+    try {
+        const { sendThinking } = require('../../lib/richText');
+        if (typeof sendThinking !== 'function') return;
+        await sendThinking(sock, from, {
+            title: 'Consulting the Uchiha',
+            subtitle: 'Preparing response',
+            quoted: msg
+        });
+    } catch (e) {
+        console.error('[madara:thinking]', e.message);
+    }
+}
+
 function buildMadaraV1Sections(promptText, replyText) {
     if (!a2ui || typeof a2ui.buildSurface !== 'function') return null;
-
     const safePrompt = String(promptText || '').trim().slice(0, 160);
-    const safeReply  = String(replyText || '').trim().slice(0, 1200);
-
+    const safeReply = String(replyText || '').trim().slice(0, 1200);
     const children = ['title', 'div'];
     const comps = [
         { id: 'root', component: 'Card', child: 'main' },
@@ -217,7 +209,6 @@ function buildMadaraV1Sections(promptText, replyText) {
         { id: 'title', component: 'Text', text: '卍 MADARA UCHIHA', variant: 'h2' },
         { id: 'div', component: 'Divider', axis: 'horizontal' }
     ];
-
     if (safePrompt) {
         children.push('qrow');
         comps.push(
@@ -226,13 +217,10 @@ function buildMadaraV1Sections(promptText, replyText) {
             { id: 'qv', component: 'Text', text: safePrompt }
         );
     }
-
     children.push('reply');
     comps.push({ id: 'reply', component: 'Text', text: safeReply });
-
     children.push('callout');
     comps.push({ id: 'callout', component: 'Callout', text: 'Uchiha · MADARA X-MD', tone: 'positive' });
-
     return [
         a2ui.buildSurface({
             name: 'Madara Uchiha',
@@ -243,17 +231,10 @@ function buildMadaraV1Sections(promptText, replyText) {
     ];
 }
 
-
-
-
-// inside sendMadaraCard (or right before it):
 async function sendMadaraCard(sock, msg, ctx, replyText, promptText) {
     const clean = String(replyText || '').trim();
     if (!clean) return;
-
     const from = ctx.from || msg.key.remoteJid;
-
-    // 1) Native Meta rich markdown response (GenAIMarkdownTextUXPrimitive)
     try {
         const { sendRichText } = require('../../lib/richText');
         const sent = await sendRichText(sock, from, clean, { quoted: msg });
@@ -261,8 +242,6 @@ async function sendMadaraCard(sock, msg, ctx, replyText, promptText) {
     } catch (e) {
         console.error('[madara:rich]', e.message);
     }
-
-    // 2) Fallback: A2UI v1 card
     if (a2ui?.buildSurface && a2ui?.sendA2UI) {
         const sections = buildMadaraV1Sections(promptText, clean);
         if (sections) {
@@ -274,81 +253,42 @@ async function sendMadaraCard(sock, msg, ctx, replyText, promptText) {
             }
         }
     }
-
-    // 3) Final fallback: plain reply
     try {
         if (ctx && typeof ctx.reply === 'function') await ctx.reply(clean, { raw: true });
         else await sock.sendMessage(from, { text: clean }, { quoted: msg });
     } catch {}
 }
 
-
-
-
-async function sendMadaraCard(sock, msg, ctx, replyText, promptText) {
-    const clean = String(replyText || '').trim();
-    if (!clean) return;
-
-    const from = ctx.from || msg.key.remoteJid;
-    const sections = buildMadaraV1Sections(promptText, clean);
-
-    if (sections && a2ui && typeof a2ui.sendA2UI === 'function') {
-        try {
-            const sent = await a2ui.sendA2UI(sock, from, sections, { quoted: msg });
-            if (sent) return;
-        } catch (e) {
-            console.error('[madara:a2ui]', e.message);
-        }
-    }
-
-    try {
-        if (ctx && typeof ctx.reply === 'function') {
-            await ctx.reply(clean, { raw: true });
-        } else {
-            await sock.sendMessage(from, { text: clean }, { quoted: msg });
-        }
-    } catch {}
-}
-
 async function handleMadaraAuto(sock, msg, ctx) {
     const chatKey = ctx.isGroup ? ctx.from : ctx.sender;
     if (!isMadaraOn(sock, chatKey)) return false;
-
     const body = String(ctx.body || '').trim();
     if (!body) return false;
-
     const prefix = ctx.prefix || '.';
     if (body.startsWith(prefix)) return false;
-
     const tagged = (ctx.getMentions?.() || []).some((j) => matchesBot(j, sock));
     const replied = isReplyToBot(msg, sock);
     const named = mentionsMadaraName(body);
-
     if (ctx.isGroup && !tagged && !replied && !named) return false;
-
     let input = stripMadaraName(body);
     if (!input && (tagged || replied)) input = body;
     if (!input) return false;
-
     const direct = detectDirectCmd(input);
     if (direct) {
         await runSafeCmd(sock, msg, ctx, direct);
         return true;
     }
-
     await sock.sendMessage(ctx.from, { react: { text: '🫀', key: msg.key } }).catch(() => {});
-
+    await sendThinkingSafe(sock, ctx.from, msg);
     let memory = null;
     let database = null;
     try { memory = require('../../utils/madaraMemory'); } catch {}
     try { database = require('../../utils/database'); } catch {}
-
     const aiReply = await getMadaraAIReply(input, 'madara:' + madaraStoreKey(sock, chatKey), {
         memoryContext: memory && database && memory.getContext
             ? memory.getContext(database, chatKey)
             : null,
     });
-
     if (!aiReply) {
         const failure = getLastAIError();
         await ctx.reply(
@@ -357,15 +297,12 @@ async function handleMadaraAuto(sock, msg, ctx) {
         );
         return true;
     }
-
     const cmd = extractCmd(aiReply);
     if (cmd) {
         await runSafeCmd(sock, msg, ctx, cmd);
         return true;
     }
-
     await sendMadaraCard(sock, msg, ctx, aiReply, input);
-
     try {
         if (memory && database && memory.remember) {
             memory.remember(database, chatKey, {
@@ -381,17 +318,15 @@ async function handleMadaraAuto(sock, msg, ctx) {
             });
         }
     } catch {}
-
     return true;
 }
 
 module.exports = {
     name: 'madara',
     aliases: ['madaraai'],
-    description: 'Madara Uchiha persona — per session. .madara on/off',
+    description: 'Madara Uchiha persona - per session. .madara on/off',
     usage: '.madara on | .madara off | .madara <words>',
     category: 'ai',
-
     getMadaraAIReply,
     renderMemoryContext,
     handleMadaraAuto,
@@ -399,6 +334,7 @@ module.exports = {
     isMadaraOn,
     setMadaraOn,
     sendMadaraCard,
+    sendThinkingSafe,
 
     async execute(sock, msg, args, ctx) {
         if (sock && sock.sock && !msg) {
@@ -408,7 +344,6 @@ module.exports = {
             args = bag.args || [];
             ctx = bag;
         }
-
         const reply = async (text, opts) => {
             if (ctx && typeof ctx.reply === 'function') {
                 if (opts && opts.raw) return ctx.reply(text, { raw: true });
@@ -417,14 +352,12 @@ module.exports = {
             return sock.sendMessage(ctx.from || msg.key.remoteJid, { text: String(text) }, { quoted: msg });
         };
         const plainReply = (text) => reply(text, { raw: true });
-
         const input = (args || []).join(' ').trim();
         const sub = input.toLowerCase();
         const isGroup = ctx.isGroup != null ? ctx.isGroup : String(ctx.from || '').endsWith('@g.us');
         const from = ctx.from || msg.key.remoteJid;
         const sender = ctx.sender || msg.key.participant || msg.key.remoteJid;
         const chatKey = isGroup ? from : sender;
-
         let memory = null;
         let database = null;
         try { memory = require('../../utils/madaraMemory'); } catch {}
@@ -462,15 +395,13 @@ module.exports = {
 
         if (sub === 'on') {
             setMadaraOn(sock, chatKey, true);
-            return plainReply('Very well. Address me as Madara — I will answer in this chat (this session only).');
+            return plainReply('Very well. Address me as Madara - I will answer in this chat (this session only).');
         }
-
         if (sub === 'off') {
             setMadaraOn(sock, chatKey, false);
             setMadaraVoiceOn(sock, chatKey, false);
             return plainReply('I fall silent here.');
         }
-
         if (!isMadaraOn(sock, chatKey)) {
             return reply('I sleep here. Use .madara on to wake me.');
         }
@@ -481,12 +412,12 @@ module.exports = {
         } catch (error) {
             return plainReply('I could not read that media: ' + error.message);
         }
-
         if (!input && !attachment) {
             return plainReply('Speak, or send an image with a question.');
         }
 
         await sock.sendMessage(from, { react: { text: '👹', key: msg.key } }).catch(() => {});
+        await sendThinkingSafe(sock, from, msg);
 
         const userPrompt = input || (attachment && attachment.type === 'video'
             ? 'Describe what is in this video.'
