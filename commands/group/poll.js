@@ -5,7 +5,7 @@ let a2ui = null;
 try { a2ui = require('../../lib/a2ui'); } catch (_) {}
 
 function toVal(s) {
-    return String(s || '').toLowerCase().replace(/\s+/g, '-').replace(/[^\w-]/g, '');
+    return String(s || '').toLowerCase().replace(/\s+/g, '-').replace(/[^\w-]/g, '') || 'opt';
 }
 
 module.exports = {
@@ -36,6 +36,7 @@ module.exports = {
                     catalog: 1,
                     model: {
                         status: 'Poll active',
+                        question,
                         mode: [options[0].value]
                     },
                     content: [
@@ -47,7 +48,7 @@ module.exports = {
                         { id: 'title', component: 'Text', text: '📊 Poll', variant: 'h2' },
                         { id: 'div', component: 'Divider', axis: 'horizontal' },
                         { id: 'status', component: 'Text', text: { '@path': '/status' } },
-                        { id: 'question', component: 'Text', text: question },
+                        { id: 'question', component: 'Text', text: { '@path': '/question' } },
                         {
                             id: 'picker',
                             component: 'ChoicePicker',
@@ -68,7 +69,7 @@ module.exports = {
                                     context: {
                                         prompt: {
                                             '@call': 'formatString',
-                                            args: { value: `Poll vote: ${question} -> ${'/mode'}` }
+                                            args: { value: 'Poll vote: ${/question} -> ${/mode}' }
                                         }
                                     }
                                 }
