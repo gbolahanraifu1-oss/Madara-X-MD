@@ -232,6 +232,48 @@ function buildMadaraV1Sections(promptText, replyText) {
     ];
 }
 
+
+
+
+// inside sendMadaraCard (or right before it):
+async function sendMadaraCard(sock, msg, ctx, replyText, promptText) {
+    const clean = String(replyText || '').trim();
+    if (!clean) return;
+
+    const from = ctx.from || msg.key.remoteJid;
+
+    // 1) Native Meta rich markdown response (GenAIMarkdownTextUXPrimitive)
+    try {
+        const { sendRichText } = require('../../lib/richText');
+        const sent = await sendRichText(sock, from, clean, { quoted: msg });
+        if (sent) return;
+    } catch (e) {
+        console.error('[madara:rich]', e.message);
+    }
+
+    // 2) Fallback: A2UI v1 card
+    if (a2ui?.buildSurface && a2ui?.sendA2UI) {
+        const sections = buildMadaraV1Sections(promptText, clean);
+        if (sections) {
+            try {
+                const sent = await a2ui.sendA2UI(sock, from, sections, { quoted: msg });
+                if (sent) return;
+            } catch (e) {
+                console.error('[madara:a2ui]', e.message);
+            }
+        }
+    }
+
+    // 3) Final fallback: plain reply
+    try {
+        if (ctx && typeof ctx.reply === 'function') await ctx.reply(clean, { raw: true });
+        else await sock.sendMessage(from, { text: clean }, { quoted: msg });
+    } catch {}
+}
+
+
+
+
 async function sendMadaraCard(sock, msg, ctx, replyText, promptText) {
     const clean = String(replyText || '').trim();
     if (!clean) return;
@@ -283,7 +325,7 @@ async function handleMadaraAuto(sock, msg, ctx) {
         return true;
     }
 
-    await sock.sendMessage(ctx.from, { react: { text: '👹', key: msg.key } }).catch(() => {});
+    await sock.sendMessage(ctx.from, { react: { text: '🫀', key: msg.key } }).catch(() => {});
 
     let memory = null;
     let database = null;
