@@ -1,6 +1,17 @@
 // language: JavaScript, file: commands/ai/madara.js
 'use strict';
 
+try {
+    const { sendThinking } = require('../../lib/richText');
+    await sendThinking(sock, from, {
+        title: 'Consulting the Uchiha',
+        subtitle: 'Preparing response',
+        quoted: msg
+    });
+} catch (e) {
+    console.error('[madara:thinking]', e.message);
+}
+
 const { ask: smartAsk, askMultimodal, getLastAIError } = require('../../utils/smartAI');
 const { extractMadaraMedia } = require('../../utils/madaraMedia');
 const db = require('../../lib/db');
