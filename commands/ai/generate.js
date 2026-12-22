@@ -6,6 +6,7 @@ const { generateImage } = require('../../utils/smartAI');
 const { sendImageCarousel, sendFallbackImages } = require('../../lib/mediaCarousel');
 
 const UNSPLASH_ACCESS_KEY = process.env.UNSPLASH_ACCESS_KEY || '';
+const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';
 
 async function fetchFromUnsplash(prompt) {
     if (!UNSPLASH_ACCESS_KEY) return null;
@@ -18,7 +19,11 @@ async function fetchFromUnsplash(prompt) {
         const item = Array.isArray(data) ? data[0] : data;
         const url = item?.urls?.regular || item?.urls?.full || item?.urls?.small;
         if (!url) return null;
-        const res = await axios.get(url, { responseType: 'arraybuffer', timeout: 60000 });
+        const res = await axios.get(url, {
+            responseType: 'arraybuffer',
+            timeout: 60000,
+            headers: { 'User-Agent': BROWSER_UA }
+        });
         const buf = Buffer.from(res.data);
         if (!buf || buf.length < 1024) return null;
         return {
@@ -51,6 +56,7 @@ module.exports = {
         }
 
         const from = ctx?.from || ctx?.chat || msg?.key?.remoteJid;
+        const prefix = ctx?.settings?.prefix || '.';
         const reply = ctx?.reply
             ? (t) => ctx.reply(t)
             : (t) => sock.sendMessage(from, { text: String(t) }, { quoted: msg });
@@ -75,20 +81,31 @@ module.exports = {
 
         await reply(`🎨 *Generating ${count} image(s)...* please wait.`);
 
+        const regenId = `regen:${prefix}generate ${prompt}${count > 1 ? ' ' + count : ''}`;
+
         const items = [];
         for (let i = 0; i < count; i++) {
             let result = null;
-            const buf = await generateImage(prompt);
-            if (buf) result = { buf, credit: null, model: 'Pollinations AI (Flux)' };
-            if (!result) result = await fetchFromUnsplash(prompt);
+            try {
+                const buf = await generateImage(prompt);
+                if (buf?.length) result = { buf, credit: null, model: 'Pollinations AI (Flux)' };
+            } catch (e) {
+                console.error('[generate:image]', e.message);
+            }
+            if (!result) {
+                try { result = await fetchFromUnsplash(prompt); }
+                catch (e) { console.error('[generate:unsplash]', e.message); }
+            }
             if (!result?.buf?.length) continue;
 
             items.push({
                 buffer: result.buf,
                 title: prompt.slice(0, 40),
                 caption: `🎨 ${prompt}\nSource: ${result.model}${result.credit ? '\n' + result.credit : ''}`,
+                id: `gen_${Date.now()}_${i}`,
+                buttonText: "I'm interested",
                 url: result.url || undefined,
-                buttonText: result.url ? 'Open source' : undefined
+                regenId
             });
         }
 
@@ -121,7 +138,8 @@ module.exports = {
         }
 
         try {
-            await sendFallbackImages(sock, from, items, { quoted: msg });
+            const sent = await sendFallbackImages(sock, from, items, { quoted: msg });
+            if (!sent) await reply('❌ Failed to send generated images.');
         } catch (e) {
             console.error('[generate:fallback]', e.message);
             await reply('❌ Failed to send generated images.');
