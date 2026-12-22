@@ -9,22 +9,49 @@ const {
 } = require('@itsliaaa/baileys');
 
 const D = path.resolve('./cache/debug_msg');
+const META_DIR = path.resolve('./cache/metaai');
 const M = 125;
+const META_MAX = 500;
 const attachedSocks = new WeakSet();
 
-// ── Dedupe memory so double-saves don't flood the 125-slot cache ──
+// ── Dedupe ──
 const savedIds = new Set();
+const savedMetaIds = new Set();
 const MAX_SAVED_IDS = 2000;
 
-function ensureDir() { fs.mkdirSync(D, { recursive: true }); }
+// ── Meta AI identifiers ──
+const META_JIDS = new Set([
+    '867051314767696@bot',
+    '867051314767696@s.whatsapp.net',
+    '13135550002@s.whatsapp.net',
+    '0@s.whatsapp.net',
+    '0@bot',
+]);
 
-function cleanup() {
-    ensureDir();
-    const files = fs.readdirSync(D).filter(x => x.endsWith('.json')).sort();
-    while (files.length > M) {
-        try { fs.unlinkSync(path.join(D, files.shift())); } catch {}
+const META_PATTERNS = [
+    /forwardedAiBotMessageInfo/i,
+    /"forwardOrigin"\s*:\s*"META_AI"/i,
+    /"botResponseID"\s*:/i,
+    /"botInfrastructureDiagnostics"/i,
+    /"accountType"\s*:\s*"NON_E2EE"/i,
+    /"botMetadata"\s*:\s*\{/i,
+    /"botJid"\s*:\s*"867051314767696/i,
+    /"botJid"\s*:\s*"13135550002/i,
+    /@bot$/i,
+];
+
+function ensureDir(dir = D) { fs.mkdirSync(dir, { recursive: true }); }
+
+function cleanupDir(dir, max) {
+    ensureDir(dir);
+    const files = fs.readdirSync(dir).filter(x => x.endsWith('.json')).sort();
+    while (files.length > max) {
+        try { fs.unlinkSync(path.join(dir, files.shift())); } catch {}
     }
 }
+
+function cleanup() { cleanupDir(D, M); }
+function cleanupMeta() { cleanupDir(META_DIR, META_MAX); }
 
 function extractBiz(obj) {
     const out = [];
@@ -32,7 +59,7 @@ function extractBiz(obj) {
         if (!v || typeof v !== 'object') return;
         for (const [k, x] of Object.entries(v)) {
             const q = p ? `${p}.${k}` : k;
-            if (/biz|business|native.?flow|bot|interactive|call|stub|protocol/i.test(k)) {
+            if (/biz|business|native.?flow|bot|interactive|call|stub|protocol|provenance|attestation/i.test(k)) {
                 out.push({ path: q, key: k, value: x });
             }
             if (x && typeof x === 'object') walk(x, q);
@@ -42,20 +69,65 @@ function extractBiz(obj) {
     return out;
 }
 
-function writeRecord(id, data) {
-    ensureDir();
+function isMetaAI(msg) {
+    try {
+        const remote = String(msg?.key?.remoteJid || '');
+        const participant = String(msg?.key?.participant || '');
+        if (META_JIDS.has(remote) || META_JIDS.has(participant)) return true;
+        if (/@bot$/i.test(remote) || /@bot$/i.test(participant)) return true;
+
+        const raw = JSON.stringify(msg || {});
+        if (META_PATTERNS.some(re => re.test(raw))) return true;
+    } catch {}
+    return false;
+}
+
+function writeRecord(dir, id, data, max) {
+    ensureDir(dir);
     const t = Date.now();
     const safeId = String(id || 'unknown').replace(/[^\w.-]/g, '_');
-    fs.writeFileSync(path.join(D, `${t}_${safeId}.json`), JSON.stringify(data, null, 2));
-    cleanup();
+    fs.writeFileSync(path.join(dir, `${t}_${safeId}.json`), JSON.stringify(data, null, 2));
+    cleanupDir(dir, max);
+}
+
+function saveMetaAI(msg) {
+    if (!msg) return;
+    try {
+        const id = msg.key?.id || msg.messageId || 'unknown';
+        if (id !== 'unknown') {
+            if (savedMetaIds.has(id)) return;
+            savedMetaIds.add(id);
+            if (savedMetaIds.size > MAX_SAVED_IDS) {
+                savedMetaIds.delete(savedMetaIds.values().next().value);
+            }
+        }
+        const t = Date.now();
+        const data = {
+            capturedAt: new Date(t).toISOString(),
+            messageId: id,
+            key: msg.key || null,
+            message: msg.message || null,
+            pushName: msg.pushName || null,
+            messageTimestamp: msg.messageTimestamp || null,
+            messageStubType: msg.messageStubType ?? null,
+            messageStubParameters: msg.messageStubParameters || null,
+            raw: msg,
+        };
+        writeRecord(META_DIR, id, data, META_MAX);
+    } catch (e) {
+        console.error('[debugmsg:metaai]', e.message);
+    }
 }
 
 function save(msg) {
     if (!msg) return;
     try {
+        // ── Always mirror Meta AI frames into cache/metaai ──
+        if (isMetaAI(msg)) saveMetaAI(msg);
+
         const id = msg.key?.id || 'unknown';
 
-        // ── Dedupe: same message ID saved once only ──
+        // ── Dedupe normal debug_msg ──
         if (id !== 'unknown') {
             if (savedIds.has(id)) return;
             savedIds.add(id);
@@ -64,7 +136,7 @@ function save(msg) {
             }
         }
 
-        // ── Skip protocolMessage-only echo frames so they don't eat the cache ──
+        // ── Skip protocolMessage-only echo frames ──
         const keys = Object.keys(msg.message || {});
         if (keys.length === 1 && keys[0] === 'protocolMessage') return;
 
@@ -85,7 +157,7 @@ function save(msg) {
             participantAlt: msg.key?.participantAlt || null,
             bizNodes: extractBiz(msg)
         };
-        writeRecord(id, data);
+        writeRecord(D, id, data, M);
     } catch {}
 }
 
@@ -108,7 +180,7 @@ function saveCall(call) {
             call,
             bizNodes: extractBiz({ call })
         };
-        writeRecord(id, data);
+        writeRecord(D, id, data, M);
     } catch {}
 }
 
@@ -123,17 +195,17 @@ function normalizeId(input) {
     return s.split('').map(ch => extras[ch] || ch).join('').replace(/[^A-Za-z0-9_\-]/g, '').toUpperCase();
 }
 
-function find(key) {
+function findInDir(dir, key) {
     if (!key) return null;
     const rawId = typeof key === 'string' ? key : (key.id || key.stanzaId);
     if (!rawId) return null;
     const id = normalizeId(rawId);
     try {
-        ensureDir();
-        const files = fs.readdirSync(D).filter(x => x.endsWith('.json')).sort().reverse();
+        ensureDir(dir);
+        const files = fs.readdirSync(dir).filter(x => x.endsWith('.json')).sort().reverse();
         for (const file of files) {
             try {
-                const data = JSON.parse(fs.readFileSync(path.join(D, file), 'utf8'));
+                const data = JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'));
                 const k = data.key || {};
                 const candidates = [data.messageId, k.id, k.stanzaId].filter(Boolean);
                 if (candidates.some(c => normalizeId(c) === id || normalizeId(c).includes(id) || id.includes(normalizeId(c)))) {
@@ -145,13 +217,14 @@ function find(key) {
     return null;
 }
 
+function find(key) { return findInDir(D, key); }
+function findMeta(key) { return findInDir(META_DIR, key); }
+
 function attach(sock) {
     if (!sock || !sock.ev) return;
     if (attachedSocks.has(sock)) return;
     attachedSocks.add(sock);
 
-    // Capture ONLY Baileys call events (call offers / call-logs / bcall / malformed call stanzas)
-    // Upsert capture is handled by handler.js debugMsgSave(msg)
     sock.ev.on('call', (calls) => {
         try {
             const arr = Array.isArray(calls) ? calls : [calls];
@@ -160,27 +233,35 @@ function attach(sock) {
             console.error('[debugmsg:call]', e.message);
         }
     });
+
+    // Mirror Meta AI upserts even if handler later drops them
+    sock.ev.on('messages.upsert', (upsert) => {
+        try {
+            if (!upsert || !Array.isArray(upsert.messages)) return;
+            for (const m of upsert.messages) {
+                if (isMetaAI(m)) saveMetaAI(m);
+            }
+        } catch (e) {
+            console.error('[debugmsg:upsert]', e.message);
+        }
+    });
 }
 
 function buildCodeBlockInteractive(title, codeText) {
     return proto.Message.InteractiveMessage.fromObject({
         header: proto.Message.InteractiveMessage.Header.fromObject({
-            title: String(title || "卍 Madara Debug").slice(0, 80),
+            title: String(title || '卍 Madara Debug').slice(0, 80),
             hasMediaAttachment: false,
         }),
-        body: proto.Message.InteractiveMessage.Body.fromObject({
-            text: ' ',
-        }),
+        body: proto.Message.InteractiveMessage.Body.fromObject({ text: ' ' }),
         nativeFlowMessage: proto.Message.InteractiveMessage.NativeFlowMessage.fromObject({
-            buttons: [
-                {
-                    name: 'code_block',
-                    buttonParamsJson: JSON.stringify({
-                        display_text: 'View code',
-                        code: String(codeText || ''),
-                    }),
-                },
-            ],
+            buttons: [{
+                name: 'code_block',
+                buttonParamsJson: JSON.stringify({
+                    display_text: 'View code',
+                    code: String(codeText || ''),
+                }),
+            }],
             messageVersion: 3,
         }),
     });
@@ -211,7 +292,9 @@ module.exports = {
 
     save,
     saveCall,
+    saveMetaAI,
     find,
+    findMeta,
     attach,
 
     async execute(sock, msg, args, ctx) {
@@ -222,7 +305,8 @@ module.exports = {
             : (t) => sock.sendMessage(ctx.from || msg.key.remoteJid, { text: t }, { quoted: msg });
 
         const chat = ctx.from || msg.key.remoteJid;
-        let targetId = args?.[0] || null;
+        const wantMeta = String(args?.[0] || '').toLowerCase() === 'meta';
+        let targetId = wantMeta ? (args?.[1] || null) : (args?.[0] || null);
 
         const msgContent = msg.message || {};
         const ctxInfo =
@@ -232,15 +316,13 @@ module.exports = {
             msgContent.documentMessage?.contextInfo ||
             Object.values(msgContent).find(v => v && typeof v === 'object' && v.contextInfo?.stanzaId)?.contextInfo;
 
-        if (!targetId && ctxInfo?.stanzaId) {
-            targetId = ctxInfo.stanzaId;
-        }
+        if (!targetId && ctxInfo?.stanzaId) targetId = ctxInfo.stanzaId;
 
         if (!targetId) {
             return reply(`❌ ᴜsᴀɢᴇ: reply to a message or provide a message ID.${footer}`);
         }
 
-        const data = find(targetId);
+        const data = wantMeta ? findMeta(targetId) : find(targetId);
         if (!data) {
             return reply(`❌ ɴᴏ ᴄᴀᴘᴛᴜʀᴇᴅ ᴅᴀᴛᴀ ғᴏʀ ɪᴅ: ${targetId}${footer}`);
         }
@@ -249,8 +331,8 @@ module.exports = {
             messageId: data.messageId,
             type: data.type || 'message',
             fromMe: data.fromMe,
-            remoteJid: data.remoteJid,
-            participant: data.participant,
+            remoteJid: data.remoteJid || data.key?.remoteJid,
+            participant: data.participant || data.key?.participant,
             pushName: data.pushName,
             stubType: data.messageStubType,
             stubParams: data.messageStubParameters,
@@ -262,7 +344,8 @@ module.exports = {
         const codeText = JSON.stringify({
             ...summary,
             bizNodes: data.bizNodes || [],
-            message: data.message || null
+            message: data.message || null,
+            raw: data.raw || undefined
         }, null, 2);
 
         try {
