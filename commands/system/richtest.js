@@ -10,6 +10,7 @@ module.exports = {
     desc: 'Test Meta rich markdown + CLIPPY thinking',
     usage: '.richtest <text>',
     ownerOnly: true,
+    waitReact: false, // prevent ⏳/✅ reaction from masking rich response test
 
     async execute(sock, msg, args, ctx) {
         const from = ctx?.from || msg.key.remoteJid;
