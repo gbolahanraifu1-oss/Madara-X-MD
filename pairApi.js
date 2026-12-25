@@ -8,7 +8,7 @@ const http = require('http');
 const url  = require('url');
 const crypto = require('crypto');
 
-const PORT = parseInt(process.env.PORT || process.env.WEB_PORT || 27424, 10);
+const PORT = parseInt(process.env.PORT || process.env.WEB_PORT || 25508, 10);
 
 const _pending  = new Map();
 const _warming  = new Map();
